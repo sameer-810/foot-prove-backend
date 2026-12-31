@@ -140,8 +140,9 @@ async function sendMail(
       text,
       html,
     });
-    if (result.accepted.length !== 1) throw Error();
-  } catch {
+    if (result.accepted.length !== 1) throw Error("Not accepted: " + JSON.stringify(result));
+  } catch (e) {
+    console.error("Gmail send failed:", e instanceof Error ? e.message : e);
     throw new RangeError(
       "Email delivery failed. Check the sender settings and try again.",
     );
