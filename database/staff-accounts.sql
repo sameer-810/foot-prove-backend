@@ -139,4 +139,16 @@ revoke all on function fp2.staff_logins(text),fp2.staff_add(text,text,text),fp2.
 grant execute on function fp2.staff_logins(text),fp2.staff_add(text,text,text),fp2.staff_cancel(text,text),fp2.staff_remove(text,text),
  fp2.staff_invite(text,uuid,text,text,text),fp2.staff_pending(text,uuid),fp2.staff_uninvite(text,uuid,text) to fp2_ops;
 grant execute on function fp2.staff_finish(text,text,bytea,text),fp2.staff_mail(text) to fp2_server;
+-- A platform admin changes their own password. Their other sessions end.
+create or replace function fp2.staff_password(key_hash text,new_salt text,new_digest bytea)
+returns void language plpgsql security definer set search_path='' as $$
+declare me text:=fp2.staff_mail(key_hash);
+begin
+ if me is null then raise exception 'Sign in again';end if;
+ update fp2.staff set salt=new_salt,digest=new_digest where email=me;
+ delete from fp2.staff_sessions where staff=me and token<>key_hash;
+ insert into fp2.platform_log(who,action) values(me,'Changed own password');
+end$$;
+revoke all on function fp2.staff_password(text,text,bytea) from public;
+grant execute on function fp2.staff_password(text,text,bytea) to fp2_ops;
 commit;

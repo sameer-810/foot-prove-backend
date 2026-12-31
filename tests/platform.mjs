@@ -242,6 +242,19 @@ export async function platform({
   );
   console.log("PASS: staff logins added and removed, people added to a company with a role");
   messages.length = 0;
+  // A platform admin changes their own password and stays signed in.
+  await admin.goto(url + "?view=password");
+  await admin.fill("[name=current]", "wrong-password-here");
+  await admin.fill("[name=password]", "changed-staff-pass");
+  await admin.fill("[name=repeat]", "changed-staff-pass");
+  await assert.rejects(click(admin, "password"), /current password is not right/);
+  await admin.goto(url + "?view=password");
+  await admin.fill("[name=current]", "local-test-only");
+  await admin.fill("[name=password]", "changed-staff-pass");
+  await admin.fill("[name=repeat]", "changed-staff-pass");
+  await click(admin, "password");
+  await admin.getByText("✓ Saved").waitFor();
+  console.log("PASS: platform admin changes own password");
   await admin.goto(url + "?view=audit");
   await checkLayout(admin, "admin-audit");
   const csv = await (await admin.request.get(url + "/export")).text();
@@ -251,6 +264,12 @@ export async function platform({
   await assert.rejects(db.query("delete from fp2.platform_log"), /Immutable/);
   await click(admin, "logout");
   assert.equal((await admin.request.get(url + "/export")).status(), 403);
+  await admin.goto(url);
+  await admin.fill("[name=email]", email);
+  await admin.fill("[name=password]", "changed-staff-pass");
+  await click(admin, "login");
+  assert.equal((await admin.request.get(url + "/export")).status(), 200);
+  await click(admin, "logout");
   console.log(
     "PASS: platform isolation, customers, seats, publication, support grant and revocation, invoicing and permanent audit",
   );

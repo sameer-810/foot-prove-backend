@@ -41,7 +41,9 @@ export async function POST(req: Request) {
         ? "customer"
         : ["staffAdd", "staffCancel", "staffRemove"].includes(a)
           ? "staff"
-          : "customers";
+          : a === "password"
+            ? "password"
+            : "customers";
   // A new setup link, shown once to the staff member who made it. It goes
   // after the # so it never reaches a server log.
   let shown = "";
@@ -115,6 +117,33 @@ export async function POST(req: Request) {
       const res = go();
       res.cookies.set("fp_ops", "", { ...secure, path: "/admin", maxAge: 0 });
       return res;
+    }
+    if (a === "password") {
+      const me = (
+        await pool.query("select salt,digest from fp2.staff where email=$1", [
+          who.who,
+        ])
+      ).rows[0];
+      const old = (await promisify(scrypt)(
+        String(f.get("current") || ""),
+        me.salt,
+        64,
+      )) as Buffer;
+      if (!timingSafeEqual(old, me.digest))
+        fail("Your current password is not right.");
+      const pass = String(f.get("password") || "");
+      if (pass.length < 12 || pass.length > 256 || pass !== f.get("repeat"))
+        fail("Use 12–256 characters and enter the same new password twice.");
+      const salt = secret();
+      const digest = (await promisify(scrypt)(pass, salt, 64)) as Buffer;
+      await ops((db) =>
+        db.query("select fp2.staff_password($1,$2,$3)", [
+          who.token,
+          salt,
+          digest,
+        ]),
+      );
+      return go("?view=password&saved=1");
     }
     const dest = await ops(async (db) => {
       const audit = (msg: string, id?: string) => log(db, who.who, msg, id);
