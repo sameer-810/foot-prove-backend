@@ -1,13 +1,19 @@
 import { NextResponse } from "next/server";
 import { promisify } from "node:util";
 import { randomUUID, scrypt, timingSafeEqual, randomBytes } from "node:crypto";
-import { staff, ops, log, units, type Rate } from "../../../lib/platform";
+import {
+  staff,
+  ops,
+  log,
+  units,
+  staffLogin,
+  type Rate,
+} from "../../../lib/platform";
 import {
   pool,
   hash,
   secure,
   secret,
-  attempts,
   address,
 } from "../../../lib/db";
 import { accountMail, validAddress } from "../../../lib/mail";
@@ -37,7 +43,7 @@ export async function POST(req: Request) {
     ? "billing"
     : ["draft", "publish", "rate"].includes(a)
       ? "factors"
-      : ["change", "request", "end", "role", "invite", "uninvite"].includes(a)
+      : ["change", "request", "end", "role", "invite", "uninvite", "reset"].includes(a)
         ? "customer"
         : ["staffAdd", "staffCancel", "staffRemove"].includes(a)
           ? "staff"
@@ -53,30 +59,9 @@ export async function POST(req: Request) {
     (view === "customer" ? "&id=" + encodeURIComponent(cid) : "");
   try {
     if (a === "login") {
-      const attempt = await attempts("staff", email, address(req));
-      const user = (
-        await pool.query(
-          "select * from fp2.staff where email=$1 and removed is null",
-          [email],
-        )
-      ).rows[0];
-      const digest = (await promisify(scrypt)(
-        String(f.get("password") || ""),
-        user?.salt || secret(),
-        64,
-      )) as Buffer;
-      if (!user || !timingSafeEqual(digest, user.digest)) {
-        await attempt.failed();
+      const key =
+        (await staffLogin(email, String(f.get("password") || ""), address(req))) ||
         fail("Check your platform staff email and password.");
-      }
-      await attempt.passed();
-      const key = secret();
-      await pool.query("delete from fp2.staff_sessions where expires<=now()");
-      await pool.query(
-        "insert into fp2.staff_sessions values($1,$2,now()+interval '4 hours')",
-        [hash(key), email],
-      );
-      await ops((db) => log(db, email, "Signed in"));
       const res = go();
       res.cookies.set("fp_ops", key, {
         ...secure,
@@ -318,6 +303,18 @@ export async function POST(req: Request) {
         ]);
         await accountMail(email, v("role"), origin + "/?view=join#" + key);
         shown = "member#" + key;
+      } else if (a === "reset") {
+        const key = secret();
+        const to = (
+          await db.query("select fp2.staff_reset($1,$2,$3,$4) as email", [
+            who.token,
+            cid,
+            v("member"),
+            hash(key),
+          ])
+        ).rows[0].email;
+        await accountMail(to, "reset", origin + "/?view=join#" + key);
+        shown = "reset#" + key;
       } else if (a === "uninvite") {
         await db.query("select fp2.staff_uninvite($1,$2,$3)", [
           who.token,

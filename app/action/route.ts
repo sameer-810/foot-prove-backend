@@ -7,6 +7,7 @@ import { reuseMatch, type FileRow } from "../../lib/ledger";
 import { maskUpload } from "../../lib/mask";
 import { applicable } from "../../lib/rates";
 import { checkRecipient, deliver } from "../../lib/mail";
+import { isStaff, staffLogin } from "../../lib/platform";
 import { NextResponse } from "next/server";
 import { randomInt, randomUUID } from "node:crypto";
 import {
@@ -61,6 +62,23 @@ export async function POST(req: Request) {
       return res;
     }
     if (action === "login") {
+      // One login page for everyone: a platform admin's email opens the
+      // platform admin dashboard instead of a company workspace.
+      if (await isStaff(field("email"))) {
+        const key = await staffLogin(
+          field("email"),
+          String(f.get("password") ?? ""),
+          address(req),
+        );
+        ensure(key, "Check your email and password.");
+        const res = go("/admin");
+        res.cookies.set("fp_ops", key, {
+          ...secure,
+          path: "/admin",
+          maxAge: 14400,
+        });
+        return res;
+      }
       const session = await login(
         field("email"),
         String(f.get("password")),

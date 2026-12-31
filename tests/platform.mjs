@@ -202,7 +202,13 @@ export async function platform({
   await second.goto(url + "?view=staff");
   assert.match(await second.innerText("body"), /second@footprove\.example · You/);
   await admin.goto(url + "?view=staff");
-  await click(admin, "staffRemove");
+  await Promise.all([
+    admin.waitForNavigation(),
+    admin
+      .locator("tr", { hasText: "second@footprove.example" })
+      .locator("button[value=staffRemove]")
+      .click(),
+  ]);
   await second.goto(url);
   await second.getByText("Staff login", { exact: true }).waitFor();
   assert.match(
@@ -240,7 +246,39 @@ export async function platform({
     ).rows[0].role,
     "Approver",
   );
-  console.log("PASS: staff logins added and removed, people added to a company with a role");
+  // Platform staff send a member a password reset link.
+  await admin.goto(detail);
+  await Promise.all([
+    admin.waitForNavigation(),
+    admin
+      .locator("tr", { hasText: "director@northbank.example" })
+      .locator("button[value=reset]")
+      .click(),
+  ]);
+  const resetLink = await shownLink();
+  const resetter = await page(null);
+  await resetter.goto(resetLink);
+  await resetter.fill("[name=password]", "director-new-pass");
+  await resetter.fill("[name=repeat]", "director-new-pass");
+  await click(resetter, "finish");
+  await resetter.close();
+  const tryLogin = async (who, pass) => {
+    const probe = await page(null);
+    const r = await probe.request.post(origin + "/action", {
+      headers: { Origin: origin },
+      form: { action: "login", email: who, password: pass },
+      maxRedirects: 0,
+    });
+    await probe.close();
+    return decodeURIComponent(r.headers().location);
+  };
+  assert.doesNotMatch(await tryLogin("director@northbank.example", "director-new-pass"), /error/);
+  // The platform admin named in the server settings (Render) can sign in.
+  assert.match(
+    await tryLogin("render-admin@footprove.example", "render-admin-test-pass"),
+    /\/admin$/,
+  );
+  console.log("PASS: staff logins added and removed, people added to a company with a role, password reset, admin from settings");
   messages.length = 0;
   // A platform admin changes their own password and stays signed in.
   await admin.goto(url + "?view=password");
@@ -264,11 +302,14 @@ export async function platform({
   await assert.rejects(db.query("delete from fp2.platform_log"), /Immutable/);
   await click(admin, "logout");
   assert.equal((await admin.request.get(url + "/export")).status(), 403);
-  await admin.goto(url);
+  // One login page for everyone: the main page opens the admin dashboard.
+  await admin.goto(origin + "/");
   await admin.fill("[name=email]", email);
   await admin.fill("[name=password]", "changed-staff-pass");
   await click(admin, "login");
+  assert.equal(new URL(admin.url()).pathname, "/admin");
   assert.equal((await admin.request.get(url + "/export")).status(), 200);
+  console.log("PASS: platform admin signs in from the main login page");
   await click(admin, "logout");
   console.log(
     "PASS: platform isolation, customers, seats, publication, support grant and revocation, invoicing and permanent audit",

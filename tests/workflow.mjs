@@ -150,6 +150,8 @@ try {
       INTERNAL_KEY: internal,
       MAIL_MODE: "test",
       STRIPE_SECRET_KEY: "",
+      ADMIN_EMAIL: "render-admin@footprove.example",
+      ADMIN_PASSWORD: "render-admin-test-pass",
       TEST_MAIL_PORT: String(smtp.server.address().port),
       DATABASE_URL: url.replace("//postgres:", "//fp2_server:"),
     },

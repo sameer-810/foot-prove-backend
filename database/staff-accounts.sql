@@ -151,4 +151,42 @@ begin
 end$$;
 revoke all on function fp2.staff_password(text,text,bytea) from public;
 grant execute on function fp2.staff_password(text,text,bytea) to fp2_ops;
+-- The platform admin named in Render (ADMIN_EMAIL, ADMIN_PASSWORD). The
+-- password is applied only when the Render value changes, so a password
+-- changed on the website survives restarts until Render is changed again.
+create table if not exists fp2.env_admin(email text primary key,marker text not null);
+revoke all on fp2.env_admin from public;
+create or replace function fp2.env_admin_apply(mail text,new_salt text,new_digest bytea,new_marker text)
+returns boolean language plpgsql security definer set search_path='' as $$
+begin
+ mail:=lower(trim(mail));
+ if mail !~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' then raise exception 'ADMIN_EMAIL is not a valid email';end if;
+ if exists(select from fp2.env_admin where email=mail and marker=new_marker)
+  and exists(select from fp2.staff where email=mail and removed is null) then return false;end if;
+ insert into fp2.staff(email,salt,digest,added,added_by) values(mail,new_salt,new_digest,clock_timestamp(),'Render settings')
+  on conflict(email) do update set salt=excluded.salt,digest=excluded.digest,removed=null;
+ delete from fp2.staff_sessions where staff=mail;
+ insert into fp2.env_admin values(mail,new_marker) on conflict(email) do update set marker=excluded.marker;
+ insert into fp2.platform_log(who,action) values('System','Set the password for '||mail||' from Render settings');
+ return true;
+end$$;
+revoke all on function fp2.env_admin_apply(text,text,bytea,text) from public;
+grant execute on function fp2.env_admin_apply(text,text,bytea,text) to fp2_server;
+
+-- Platform staff send a company member a password reset link.
+create or replace function fp2.staff_reset(key_hash text,cid uuid,who uuid,link_hash text)
+returns text language plpgsql security definer set search_path='' as $$
+declare me text:=fp2.staff_mail(key_hash);person record;
+begin
+ if me is null then raise exception 'Sign in again';end if;
+ select m.name,a.email into person from fp2.members m join fp2.accounts a on a.member=m.id where m.id=who and m.company=cid;
+ if not found then raise exception 'Member not found';end if;
+ delete from fp2.account_links where company=cid and email=person.email and purpose='reset';
+ insert into fp2.account_links(token,email,company,creator,purpose,expires) values(link_hash,person.email,cid,who,'reset',clock_timestamp()+interval '30 minutes');
+ insert into fp2.account_events(company,actor,action) values(cid,who,'Platform staff '||me||' sent a password reset link');
+ insert into fp2.platform_log(who,action,company) values(me,'Sent a password reset link to '||person.name,cid);
+ return person.email;
+end$$;
+revoke all on function fp2.staff_reset(text,uuid,uuid,text) from public;
+grant execute on function fp2.staff_reset(text,uuid,uuid,text) to fp2_ops;
 commit;
