@@ -3,10 +3,17 @@ import { randomBytes, scryptSync } from "node:crypto";
 import pg from "pg";
 import { owner } from "./owner.mjs";
 const db = new pg.Client(owner());
-const file = ".pgdata/platform-admin.txt";
+// npm run admin:init                      the default local admin
+// npm run admin:init -- you@company.com   a staff login for that email
+const given = (process.argv[2] || "").trim().toLowerCase();
+if (given && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(given))
+  throw Error("Give a valid email address.");
+const file = given
+  ? ".pgdata/platform-admin-" + given.replace(/[^a-z0-9.@-]/g, "_") + ".txt"
+  : ".pgdata/platform-admin.txt";
 await db.connect();
 try {
-  const email = "admin@footprove.example";
+  const email = given || "admin@footprove.example";
   if (
     !(await db.query("select 1 from fp2.staff where email=$1", [email]))
       .rowCount
@@ -25,7 +32,9 @@ try {
     ]);
     writeFileSync(
       file,
-      "Footprove local platform administrator\nhttp://127.0.0.1:4200/admin\n" +
+      "Footprove platform administrator\n" +
+        (process.env.APP_ORIGIN || "http://127.0.0.1:4200") +
+        "/admin\n" +
         email +
         "\n" +
         pass +
@@ -34,9 +43,9 @@ try {
     );
     await db.query("commit");
     console.log(
-      "Local admin created. Move .pgdata/platform-admin.txt into a password manager.",
+      "Platform admin " + email + " created. Move " + file + " into a password manager.",
     );
-  } else console.log("Local platform admin already exists.");
+  } else console.log("Platform admin " + email + " already exists.");
 } finally {
   await db.end();
 }
