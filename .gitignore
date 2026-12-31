@@ -8,3 +8,5 @@ next-env.d.ts
 
 .pgdata/
 Footprove-Phase-*-Guide.pdf
+backups/
+Footprove-Phase-*-Guide.pdf

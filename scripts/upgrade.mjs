@@ -9,6 +9,7 @@ try {
   await db.query(readFileSync("database/workspace.sql", "utf8"));
   await db.query(readFileSync("database/platform.sql", "utf8"));
   await db.query(readFileSync("database/completion.sql", "utf8"));
+  await db.query(readFileSync("database/protection.sql", "utf8"));
   console.log("Account, access and platform controls ready");
 } finally {
   await db.end();

@@ -28,7 +28,41 @@ export async function identity(): Promise<string | undefined> {
     )
   ).rows[0]?.member;
 }
-export async function login(email: string, password: string) {
+// The address a request came from. Behind a host such as Vercel this is the
+// visitor's address; on this computer every request shares one.
+export const address = (req: Request) =>
+  req.headers.get("x-forwarded-for")?.split(",")[0].trim() ||
+  req.headers.get("x-real-ip") ||
+  "direct";
+
+// Five wrong passwords for one email, or twenty from one address, within 15
+// minutes pause sign-in for that email or address. Checked before the password.
+export async function attempts(kind: "user" | "staff", email: string, from: string) {
+  const account = hash(kind + ":" + email.trim().toLowerCase()),
+    origin = hash("ip:" + from);
+  const count = (
+    await pool.query(
+      "select count(*) filter(where key=$1)::int account,count(*) filter(where key=$2)::int origin from fp2.login_failures where key in ($1,$2) and at>now()-interval '15 minutes'",
+      [account, origin],
+    )
+  ).rows[0];
+  if (count.account >= 5 || count.origin >= 20)
+    throw new RangeError(
+      "Too many failed attempts. Wait 15 minutes, or reset your password.",
+    );
+  return {
+    failed: () =>
+      pool.query(
+        "with old as (delete from fp2.login_failures where at<now()-interval '1 day') insert into fp2.login_failures(key) values($1),($2)",
+        [account, origin],
+      ),
+    passed: () =>
+      pool.query("delete from fp2.login_failures where key=$1", [account]),
+  };
+}
+
+export async function login(email: string, password: string, from: string) {
+  const attempt = await attempts("user", email, from);
   const account = (
     await pool.query(
       "select * from fp2.accounts where email=$1 and fp2.active(member)",
@@ -40,7 +74,11 @@ export async function login(email: string, password: string) {
     account?.salt || secret(),
     64,
   )) as Buffer;
-  if (!account || !timingSafeEqual(digest, account.digest)) return;
+  if (!account || !timingSafeEqual(digest, account.digest)) {
+    await attempt.failed();
+    return;
+  }
+  await attempt.passed();
   const token = secret();
   await pool.query("delete from fp2.sessions where expires<=now()");
   await pool.query(

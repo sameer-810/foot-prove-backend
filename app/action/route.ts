@@ -17,6 +17,7 @@ import {
   identity,
   login,
   logout,
+  address,
 } from "../../lib/db";
 import {
   complete,
@@ -58,7 +59,11 @@ export async function POST(req: Request) {
       return res;
     }
     if (action === "login") {
-      const session = await login(field("email"), String(f.get("password")));
+      const session = await login(
+        field("email"),
+        String(f.get("password")),
+        address(req),
+      );
       ensure(session, "Check your email and password.");
       const res = go("/");
       res.cookies.set("fp2", session, {
@@ -277,7 +282,7 @@ export async function POST(req: Request) {
       ensure(/^[a-f0-9-]{36}$/.test(id));
       const job: Row = (
         await db.query(
-          ["correct", "revoke", "resend"].includes(action)
+          ["correct", "revoke", "resend", "renew"].includes(action)
             ? "select * from fp2.jobs where id=$1"
             : "select * from fp2.jobs where id=$1 for update",
           [id],
@@ -409,6 +414,38 @@ export async function POST(req: Request) {
             ])
           ).rows[0].ok,
           "This link is expired or revoked.",
+        );
+        await deliver(j.email, {
+          org: j.org,
+          link: origin + "/?invite=1#" + token,
+          message: j.message || "",
+          start: j.start,
+          end: j.end,
+        });
+        return base;
+      }
+      if (action === "renew") {
+        ensure(owner && stage === "Released" && field("confirm"));
+        const days = Number(field("days") || 30);
+        ensure(
+          Number.isInteger(days) && days >= 1 && days <= 90,
+          "Choose 1 to 90 days.",
+        );
+        ensure(
+          /^https:\/\//.test(origin) ||
+            /^http:\/\/127\.0\.0\.1:\d+$/.test(origin),
+          "Configure an HTTPS origin for external reports.",
+        );
+        const token = secret();
+        ensure(
+          (
+            await db.query("select fp2.renew_report($1,$2,$3) ok", [
+              id,
+              hash(token),
+              days,
+            ])
+          ).rows[0].ok,
+          "This report still has a working link, or a newer release replaced it.",
         );
         await deliver(j.email, {
           org: j.org,

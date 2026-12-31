@@ -1,4 +1,5 @@
 import { platform } from "./platform.mjs";
+import { backup, read, restore } from "../scripts/backup.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -105,6 +106,7 @@ try {
   await db.query(readFileSync("database/workspace.sql", "utf8"));
   await db.query(readFileSync("database/platform.sql", "utf8"));
   await db.query(readFileSync("database/completion.sql", "utf8"));
+  await db.query(readFileSync("database/protection.sql", "utf8"));
   await db.query("alter role fp2_server password '" + pw + "'");
   const origin = "http://127.0.0.1:4281";
   server = spawn(
@@ -441,6 +443,58 @@ try {
   await d.check("[name=confirm]");
   await click(d, "revoke");
   assert.equal((await h.request.get(pdf)).status(), 404);
+  // A replaced release cannot get a new link. The newest one can, once its link has ended.
+  assert.match(await d.innerText("body"), /A newer release replaced this report/);
+  const version = async (job) =>
+    String(
+      (await db.query("select version from fp2.jobs where id=$1", [job]))
+        .rows[0].version,
+    );
+  const stale = await d.request.post(origin + "/action", {
+    headers: { Origin: origin },
+    form: { id, action: "renew", confirm: "1", version: await version(id) },
+    maxRedirects: 0,
+  });
+  assert.match(
+    decodeURIComponent(stale.headers().location),
+    /newer release replaced it/,
+  );
+  const latest = new URL(correction).searchParams.get("id");
+  const early = await d.request.post(origin + "/action", {
+    headers: { Origin: origin },
+    form: { id: latest, action: "renew", confirm: "1", version: await version(latest) },
+    maxRedirects: 0,
+  });
+  assert.match(
+    decodeURIComponent(early.headers().location),
+    /still has a working link/,
+  );
+  await db.query("update fp2.links set valid_until=now() where job=$1", [
+    latest,
+  ]);
+  await d.goto(correction);
+  await d.locator("form:has(button[value=renew]) [name=days]").fill("3");
+  await d.check("form:has(button[value=renew]) [name=confirm]");
+  await click(d, "renew");
+  await h.goto(
+    messages
+      .at(-1)
+      .match(/http:\/\/127\.0\.0\.1:4281\/\?invite=1#[a-f0-9]{64}/)[0],
+  );
+  await click(h, "code");
+  await h.fill("[name=code]", messages.at(-1).match(/Report code (\d+)/)[1]);
+  await click(h, "open");
+  assert.equal((await h.request.get(pdf)).status(), 200);
+  assert.equal(
+    (
+      await db.query(
+        "select count(*)::int n from fp2.events where job=$1 and event='New report link for 3 days'",
+        [latest],
+      )
+    ).rows[0].n,
+    1,
+  );
+  console.log("PASS: new link for an expired report, refused when replaced or still working");
   const gas = await create("Natural gas", "m³");
   await p.goto(gas + "&view=upload");
   await p.getByText("Upload evidence", { exact: true }).first().waitFor();
@@ -811,6 +865,52 @@ try {
     ).rows[0].f === "7.13",
     false,
   );
+  const signIn = (path, email, password) =>
+    o.request
+      .post(origin + path, {
+        headers: { Origin: origin },
+        form: { action: "login", email, password },
+        maxRedirects: 0,
+      })
+      .then((r) => decodeURIComponent(r.headers().location));
+  for (let i = 0; i < 5; i++)
+    assert.match(
+      await signIn("/action", "other@northbank.example", "wrong-" + i),
+      /Check your email and password/,
+    );
+  // Even the right password waits once an account has five recent failures.
+  assert.match(
+    await signIn("/action", "other@northbank.example", "test-only-password"),
+    /Too many failed attempts/,
+  );
+  for (let i = 0; i < 5; i++)
+    assert.match(
+      await signIn("/admin/action", "nobody@footprove.example", "wrong"),
+      /Check your platform staff email/,
+    );
+  assert.match(
+    await signIn("/admin/action", "nobody@footprove.example", "wrong"),
+    /Too many failed attempts/,
+  );
+  assert(
+    !(
+      await db.query("select string_agg(key,'') k from fp2.login_failures")
+    ).rows[0].k.includes("@"),
+  );
+  console.log("PASS: sign-in pauses after repeated failures");
+  server.kill();
+  await once(server, "exit");
+  const saved = await backup({ connectionString: url });
+  const before = read(saved);
+  assert(before.tables.files.rows.length && before.tables.audit.rows.length);
+  await db.query("drop schema fp2 cascade");
+  await db.query("drop role fp2_server, fp2_app, fp2_ops");
+  await restore(saved, { connectionString: url });
+  const after = read(await backup({ connectionString: url }));
+  assert.deepEqual(Object.keys(after.tables).sort(), Object.keys(before.tables).sort());
+  for (const [name, t] of Object.entries(before.tables))
+    assert.equal(after.tables[name].sum, t.sum, name);
+  console.log("PASS: backup, restore into an empty database and identical tables");
   console.log(
     "PASS: replacement link, frozen export, access lifecycle, reminder function, library and factor invalidation",
   );
