@@ -35,7 +35,7 @@ export async function POST(req: Request) {
     ? "billing"
     : ["draft", "publish", "rate"].includes(a)
       ? "factors"
-      : ["change", "request", "end"].includes(a)
+      : ["change", "request", "end", "role"].includes(a)
         ? "customer"
         : "customers";
   const back =
@@ -214,6 +214,13 @@ export async function POST(req: Request) {
             (analyst || "in-house"),
           cid,
         );
+      } else if (a === "role") {
+        await db.query("select fp2.staff_set_role($1,$2,$3,$4)", [
+          who.token,
+          cid,
+          v("member"),
+          v("role"),
+        ]);
       } else if (a === "request") {
         if (!v("reason")) fail("Explain why support access is needed.");
         await db.query(
@@ -249,10 +256,23 @@ export async function POST(req: Request) {
     });
     return go(dest + "&saved=1");
   } catch (e) {
+    // Messages the database gives for role changes, worded for staff.
+    const told: Record<string, string> = {
+      "Sign in again": "Your session ended. Sign in again.",
+      "Choose a role": "Choose a role.",
+      "Member not found": "That member is not in this company.",
+      "They already have that role": "They already have that role.",
+      "Make another member Owner first":
+        "A company needs an active Owner. Make another member Owner first.",
+      "Reassign active work first":
+        "Reassign their open requests first. A company also keeps at least one active Preparer and Reviewer.",
+    };
+    const said = e instanceof Error ? told[e.message] : undefined;
     const err =
       e instanceof RangeError
         ? e.message
-        : "Unable to save. Check for duplicate entries, dates or pending requests.";
+        : said ||
+          "Unable to save. Check for duplicate entries, dates or pending requests.";
     return go(back + "&error=" + encodeURIComponent(err));
   }
 }

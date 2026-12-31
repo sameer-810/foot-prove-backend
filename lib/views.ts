@@ -327,6 +327,9 @@ async function admin(p: Args) {
       const c = customers.find((c) => c.id === p.id);
       return {
         customers,
+        team: c
+          ? await rows("select * from fp2.staff_team($1,$2)", [who.token, c.id])
+          : [],
         tickets: c
           ? await rows(
               "select * from fp2.support where company=$1 order by requested desc",
