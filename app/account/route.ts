@@ -10,6 +10,7 @@ import {
   transaction,
 } from "../../lib/db";
 import { accountMail, checkRecipient, local } from "../../lib/mail";
+import { isStaff } from "../../lib/platform";
 export async function POST(req: Request) {
   const origin = process.env.APP_ORIGIN;
   if (
@@ -55,6 +56,22 @@ export async function POST(req: Request) {
     if (!["invite","reinvite", "cancel", "forgot"].includes(action))
       return new Response(null, { status: 400 });
     checkRecipient(email);
+    if (reset && (await isStaff(email))) {
+      const key = secret();
+      const send = (
+        await pool.query("select fp2.staff_forgot($1,$2) as ok", [
+          email,
+          hash(key),
+        ])
+      ).rows[0].ok;
+      if (send)
+        await accountMail(
+          email,
+          "staff-reset",
+          origin + "/admin?view=setup#" + key,
+        );
+      return go(done);
+    }
     const member = reset
       ? (
           await db.query("select member from fp2.accounts where email=$1", [

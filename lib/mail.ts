@@ -72,11 +72,13 @@ export function accountMail(to: string, role: string, url: string) {
       ? "Set up your Footprove owner account"
       : role === "staff"
         ? "Set up your Footprove platform admin login"
-        : role === "reset"
+        : role === "staff-reset"
+          ? "Reset your Footprove platform admin password"
+          : role === "reset"
         ? "Reset your Footprove password"
         : "Join Footprove as " + role;
   const info =
-    role === "reset" || role === "owner"
+    role === "reset" || role === "owner" || role === "staff-reset"
       ? "This link expires in 30 minutes. If you did not request this, ignore the message."
       : "This invitation expires in 48 hours.";
   return sendMail(

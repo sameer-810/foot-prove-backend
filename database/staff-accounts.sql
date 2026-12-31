@@ -189,4 +189,25 @@ begin
 end$$;
 revoke all on function fp2.staff_reset(text,uuid,uuid,text) from public;
 grant execute on function fp2.staff_reset(text,uuid,uuid,text) to fp2_ops;
+alter table fp2.staff_links add column if not exists issued timestamptz default clock_timestamp();
+
+-- A platform admin who forgot their password requests a reset link, with no
+-- session needed. Rate-limited like the company "forgot password" flow.
+-- Returns true only when a new link was issued (so the caller knows to email
+-- it); the page shown to the visitor is the same either way, so a guess
+-- cannot tell a real platform admin email from one that is not.
+create or replace function fp2.staff_forgot(mail text,link_hash text)
+returns boolean language plpgsql security definer set search_path='' as $$
+declare recent boolean;
+begin
+ mail:=lower(trim(mail));
+ if not exists(select from fp2.staff where email=mail and removed is null) then return false;end if;
+ select exists(select from fp2.staff_links where email=mail and issued>clock_timestamp()-interval '1 minute') into recent;
+ if recent then return false;end if;
+ delete from fp2.staff_links where email=mail;
+ insert into fp2.staff_links(token,email,creator,expires,issued) values(link_hash,mail,'Forgot password',clock_timestamp()+interval '30 minutes',clock_timestamp());
+ return true;
+end$$;
+revoke all on function fp2.staff_forgot(text,text) from public;
+grant execute on function fp2.staff_forgot(text,text) to fp2_server;
 commit;

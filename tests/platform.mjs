@@ -293,6 +293,37 @@ export async function platform({
   await click(admin, "password");
   await admin.getByText("✓ Saved").waitFor();
   console.log("PASS: platform admin changes own password");
+  // A platform admin who forgot their password gets a working reset link,
+  // and a second request right after does not send a new one.
+  const guestAdmin = await page(null);
+  await guestAdmin.goto(origin + "/?view=forgot");
+  await guestAdmin.fill("[name=email]", email);
+  await click(guestAdmin, "forgot");
+  const staffResetLink = messages
+    .at(-1)
+    .match(/http:\/\/127\.0\.0\.1:4281\/admin\?view=setup#[a-f0-9]{64}/)[0];
+  const before = messages.length;
+  await guestAdmin.goto(origin + "/?view=forgot");
+  await guestAdmin.fill("[name=email]", email);
+  await click(guestAdmin, "forgot");
+  assert.equal(messages.length, before);
+  await guestAdmin.goto(staffResetLink);
+  await guestAdmin.fill("[name=password]", "staff-reset-test-pass");
+  await guestAdmin.fill("[name=repeat]", "staff-reset-test-pass");
+  await click(guestAdmin, "setup");
+  assert.match(await guestAdmin.innerText("body"), /Platform staff/);
+  // An email with no platform admin account falls through unharmed.
+  await guestAdmin.goto(origin + "/?view=forgot");
+  await guestAdmin.fill("[name=email]", "nobody-at-all@footprove.example");
+  await click(guestAdmin, "forgot");
+  await guestAdmin.close();
+  await admin.goto(url);
+  await admin.fill("[name=email]", email);
+  await admin.fill("[name=password]", "staff-reset-test-pass");
+  await click(admin, "login");
+  assert.equal((await admin.request.get(url + "/export")).status(), 200);
+  console.log("PASS: platform admin resets a forgotten password");
+  messages.length = 0;
   await admin.goto(url + "?view=audit");
   await checkLayout(admin, "admin-audit");
   const csv = await (await admin.request.get(url + "/export")).text();
@@ -305,7 +336,7 @@ export async function platform({
   // One login page for everyone: the main page opens the admin dashboard.
   await admin.goto(origin + "/");
   await admin.fill("[name=email]", email);
-  await admin.fill("[name=password]", "changed-staff-pass");
+  await admin.fill("[name=password]", "staff-reset-test-pass");
   await click(admin, "login");
   assert.equal(new URL(admin.url()).pathname, "/admin");
   assert.equal((await admin.request.get(url + "/export")).status(), 200);
