@@ -70,6 +70,8 @@ export async function POST(req: Request) {
               due: !!v("due"),
               returned: !!v("returned"),
               released: !!v("released"),
+              approved: !!v("approved"),
+              weekly: !!v("weekly"),
             },
           ],
         );

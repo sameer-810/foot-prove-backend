@@ -103,8 +103,8 @@ export async function POST(req: Request) {
           args,
         );
       } else {
-        if (!["Reviewer", "Preparer"].includes(role))
-          throw new RangeError("Choose Preparer or Reviewer.");
+        if (!["Reviewer", "Preparer", "Approver"].includes(role))
+          throw new RangeError("Choose Preparer, Reviewer or Approver.");
         await db.query(
           "delete from fp2.account_links where company=$1 and expires<=now()",
           [company],

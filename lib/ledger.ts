@@ -1,3 +1,4 @@
+import { fuelOnly, scopeOf, type Scope } from "./scopes";
 export type FileRow = {
   sourceTier?: "supplier" | "verified" | "internal";
   conversion?: { unit: string; litres: number; counted: number; ratio: number };
@@ -55,6 +56,8 @@ export type Job = {
     created: string;
   }[];
   signoffs?: { figure: number; name: string; created: string }[];
+  // Who signed the report off for release: a director (Approver) or the Owner.
+  director?: { name: string; title: string; created: string };
   assignee?: string;
   instructions?: string;
   formats?: string[];
@@ -199,7 +202,18 @@ export function combined(j: Job) {
   const parts = fuels(j).map((x) => ({ x, l: ledger(x) }));
   const total = parts.reduce((n, { x, l }) => n + l.total * x.factor, 0);
   const estimate = parts.reduce((n, { x, l }) => n + l.estimate * x.factor, 0);
+  // Tonnes per scope and per reporting category, added line by line.
+  const scopes = { 1: 0, 2: 0, 3: 0 } as Record<Scope, number>;
+  const categories: Record<string, number> = {};
+  for (const { x, l } of parts) {
+    const { scope, category } = scopeOf(x.fuel);
+    const t = (l.total * x.factor) / 1000;
+    scopes[scope] += t;
+    categories[category] = (categories[category] || 0) + t;
+  }
   return {
+    scopes,
+    categories,
     tonnes:
       parts.length === 1
         ? parts[0].l.tonnes(parts[0].l.total)
@@ -247,6 +261,24 @@ export const questions = [
   "Share that is estimated",
   "How was missing data handled?",
 ];
+// Requests that start with electricity, travel, waste or another non-fuel
+// activity ask the same five questions in general words.
+export const questionsFor = (activity?: string) =>
+  !activity || fuelOnly([activity])
+    ? questions
+    : [
+        "Reporting period",
+        "Activity data",
+        "Emissions",
+        "Share that is estimated",
+        "How was missing data handled?",
+      ];
+export const tonnesText = (t: number) =>
+  t.toLocaleString("en-GB", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 3,
+    useGrouping: false,
+  });
 
 export function reuseMatch(source: Row, target: Job, part: Job) {
   const src = source.data;

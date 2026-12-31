@@ -133,6 +133,7 @@ export async function correction(db: PoolClient, source: Row, reason: string) {
   for (const key of [
     "issues",
     "signoffs",
+    "director",
     "sources",
     "approved",
     "by",

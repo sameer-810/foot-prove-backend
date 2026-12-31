@@ -24,10 +24,11 @@ import {
   fuels,
   day,
   ledger,
-  questions,
+  questionsFor,
   type Row,
 } from "../../lib/ledger";
 import { samples } from "../../lib/sample";
+import { csvRecords, parseCsv } from "../../lib/csv";
 
 function ensure(
   ok: unknown,
@@ -259,7 +260,7 @@ export async function POST(req: Request) {
           factor: Number(factor.kg),
           factorName: factor.name,
           questions: [
-            ...questions,
+            ...questionsFor(demo ? undefined : fuel),
             ...typed.map((x) => x.label),
             ...field("questions")
               .split("\n")
@@ -296,6 +297,7 @@ export async function POST(req: Request) {
       const index = Number(field("stream") || 0);
       const j = [
           "upload",
+          "csv",
           "entry",
           "estimate",
           "sample",
@@ -364,7 +366,9 @@ export async function POST(req: Request) {
         );
         if (action === "refreshInputs") {
           ensure(
-            user.role !== "Reviewer" && affected.length && field("confirm"),
+            (owner || user.role === "Preparer") &&
+              affected.length &&
+              field("confirm"),
           );
           for (const { index, changed, updated } of affected) {
             const part = fuels(root)[index];
@@ -458,7 +462,7 @@ export async function POST(req: Request) {
       }
       if (action === "correct") {
         ensure(
-          user.role !== "Reviewer" && org.plan !== "pilot",
+          (owner || user.role === "Preparer") && org.plan !== "pilot",
           "Corrections require an owner or preparer on the subscription.",
         );
         ensure(
@@ -521,8 +525,23 @@ export async function POST(req: Request) {
         return base;
       }
       if (action === "release") {
-        ensure(owner && stage === "Approved" && field("confirm"));
+        // Signed off by the Owner or a director (Approver).
+        ensure(
+          (owner || user.role === "Approver") &&
+            stage === "Approved" &&
+            field("confirm"),
+        );
+        ensure(
+          field("title").length <= 60,
+          "Enter a job title of up to 60 characters.",
+        );
         stage = "Released";
+        j.director = {
+          name: user.name,
+          title:
+            field("title") || (user.role === "Approver" ? "Director" : "Owner"),
+          created: now,
+        };
         j.signoffs = (
           await db.query(
             "select d.figure,m.name,d.created from fp2.decisions d join fp2.members m on m.id=d.reviewer where job=$1 and run=$2 order by figure",
@@ -700,7 +719,7 @@ export async function POST(req: Request) {
             root.factorId &&
               item &&
               !fuels(root).some((x) => x.factorId === item.id),
-            "Choose a different supported fuel and unit.",
+            "Choose a different supported fuel or activity and unit.",
           );
           root.streams ??= [];
           root.streams.push({
@@ -800,6 +819,67 @@ export async function POST(req: Request) {
             });
           }
           next = "vault";
+        } else if (action === "csv") {
+          // Typed records in bulk: one row per bill or statement. Each row is
+          // kept as its own small CSV file, so it can be traced like an upload.
+          const file = f.get("csv");
+          ensure(
+            file instanceof File && file.size > 0 && file.size <= 1048576,
+            "Choose a CSV file up to 1 MB.",
+          );
+          ensure(
+            !root.site || !field("site") || field("site") === root.site,
+            "Use the request site.",
+          );
+          const parsed = parseCsv(
+            Buffer.from(await file.arrayBuffer())
+              .toString("utf8")
+              .replace(/^\uFEFF/, ""),
+          );
+          const added = csvRecords(parsed, {
+            unit: j.unit || "L",
+            start: j.start,
+            end: j.end,
+            site: root.site || field("site"),
+            supplier: field("supplier"),
+            taken: j.files.flatMap((x) => (x.number ? [x.number] : [])),
+          });
+          const tier = ["supplier", "verified", "internal"].includes(
+            field("sourceTier"),
+          )
+            ? (field("sourceTier") as "supplier" | "verified" | "internal")
+            : "internal";
+          for (const record of added) {
+            const digest = hash(record.text);
+            ensure(
+              !fuels(root).some((part) =>
+                part.files.some((x) => x.hash === digest),
+              ),
+              "Row " + record.row + " is already recorded.",
+            );
+            const key = randomUUID();
+            await db.query(
+              "insert into fp2.files(job,id,content) values($1,$2,$3)",
+              [id, key, Buffer.from(record.text)],
+            );
+            j.files.push({
+              sourceTier: tier,
+              id: key,
+              type: "text/csv",
+              masked: true,
+              hash: digest,
+              supplier: record.supplier,
+              site: record.site,
+              number: record.number,
+              start: record.start,
+              end: record.end,
+              litres: record.quantity,
+              counted: record.counted,
+            });
+          }
+          // Overlapping or out-of-period dates stop the whole file.
+          ledger(j);
+          next = j.files.every((x) => x.number) ? "coverage" : "vault";
         } else if (action === "entry") {
           const file = j.files.find((x) => x.id === field("file"));
           const start = field("start"),
@@ -912,6 +992,7 @@ export async function POST(req: Request) {
           [
             "entry",
             "upload",
+            "csv",
             "sample",
             "addFuel",
             "aside",

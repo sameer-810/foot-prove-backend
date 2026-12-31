@@ -63,6 +63,16 @@ export async function GET(req: Request) {
       : await pool.query(query, args)
   ).rows[0]?.content;
   if (!data) return missing();
+  // A row typed in through CSV data entry: shown as plain text.
+  if (!attachment && file.type === "text/csv")
+    return new Response(new Uint8Array(data), {
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Disposition": "inline",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private,no-store",
+      },
+    });
   try {
     let body = file.masked
       ? data

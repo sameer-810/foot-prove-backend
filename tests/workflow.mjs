@@ -78,6 +78,7 @@ smtp.listen(0, "127.0.0.1");
 await once(smtp.server, "listening");
 let browser,
   server,
+  site,
   log = "";
 try {
   await db.connect();
@@ -107,35 +108,61 @@ try {
   await db.query(readFileSync("database/platform.sql", "utf8"));
   await db.query(readFileSync("database/completion.sql", "utf8"));
   await db.query(readFileSync("database/protection.sql", "utf8"));
+  await db.query(readFileSync("database/director.sql", "utf8"));
   await db.query("alter role fp2_server password '" + pw + "'");
-  const origin = "http://127.0.0.1:4281";
-  server = spawn(
+  // The frontend (the website, port 4281) passes forms to the backend (port 4282)
+  // and reads every screen's data from it, as on Vercel and Render.
+  const origin = "http://127.0.0.1:4281",
+    backendURL = "http://127.0.0.1:4282",
+    internal = randomUUID() + randomUUID();
+  const frontendDir = resolve(process.env.FRONTEND_DIR || "../frontend");
+  // The frontend's forwarding address is fixed at build time, so build a test copy.
+  const siteEnv = {
+    APP_ORIGIN: origin,
+    BACKEND_URL: backendURL,
+    INTERNAL_KEY: internal,
+    MAIL_MODE: "test",
+    DATABASE_URL: "",
+    NEXT_DIST_DIR: ".next-test",
+  };
+  execFileSync(
     process.execPath,
-    [
-      "node_modules/next/dist/bin/next",
-      "start",
-      "-p",
-      "4281",
-      "-H",
-      "127.0.0.1",
-    ],
-    {
-      windowsHide: true,
-      env: {
-        ...process.env,
-        APP_ORIGIN: origin,
-        MAIL_MODE: "test",
-        STRIPE_SECRET_KEY: "",
-        TEST_MAIL_PORT: String(smtp.server.address().port),
-        DATABASE_URL: url.replace("//postgres:", "//fp2_server:"),
-      },
-    },
+    [resolve(frontendDir, "node_modules/next/dist/bin/next"), "build", "--webpack"],
+    { cwd: frontendDir, windowsHide: true, stdio: "ignore", env: { ...process.env, ...siteEnv } },
   );
-  server.stdout.on("data", (s) => (log += s));
-  server.stderr.on("data", (s) => console.error(String(s)));
-  for (let i = 0; i < 60 && !log.includes("Ready"); i++)
+  const start = (cwd, port, env, name) => {
+    const child = spawn(
+      process.execPath,
+      [resolve(cwd, "node_modules/next/dist/bin/next"), "start", "-p", port, "-H", "127.0.0.1"],
+      { cwd, windowsHide: true, env: { ...process.env, ...env } },
+    );
+    child.stdout.on("data", (s) => (log += name + ": " + s));
+    child.stderr.on("data", (s) => console.error(name + ": " + String(s)));
+    return child;
+  };
+  server = start(
+    process.cwd(),
+    "4282",
+    {
+      APP_ORIGIN: origin,
+      INTERNAL_KEY: internal,
+      MAIL_MODE: "test",
+      STRIPE_SECRET_KEY: "",
+      TEST_MAIL_PORT: String(smtp.server.address().port),
+      DATABASE_URL: url.replace("//postgres:", "//fp2_server:"),
+    },
+    "backend",
+  );
+  site = start(frontendDir, "4281", siteEnv, "frontend");
+
+  for (let i = 0; i < 100 && (log.match(/Ready/g) || []).length < 2; i++)
     await new Promise((r) => setTimeout(r, 200));
-  browser = await chromium.launch({
+  // The backend refuses data requests without the shared key.
+  assert.equal(
+    (await fetch(backendURL + "/api/view/home", { method: "POST", body: "{}" })).status,
+    403,
+  );
+  assert.equal(await (await fetch(backendURL + "/health")).text(), "OK");  browser = await chromium.launch({
     executablePath:
       process.env.FOOTPROVE_BROWSER_PATH ||
       "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
@@ -567,6 +594,132 @@ try {
       readFileSync("sample-statements/sample-" + (i + 1) + ".pdf"),
     );
   }
+  // Every scope in one return: electricity and travel typed in from CSV files,
+  // then a director (Approver) signs it off and publishes a Carbon Reduction Plan.
+  const director = randomUUID(),
+    salt = randomUUID();
+  await db.query("insert into fp2.members values($1,$2,'Ada Lane','Approver')", [
+    director,
+    company,
+  ]);
+  await db.query("insert into fp2.accounts values($1,$2,$3,$4)", [
+    director,
+    "ada@northbank.example",
+    salt,
+    scryptSync("test-only-password", salt, 64),
+  ]);
+  const a = await page("ada");
+  const power = await create("Electricity (UK grid)", "kWh");
+  const pid = new URL(power).searchParams.get("id");
+  const sheetCsv = (rows) => ({
+    name: "records.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("reference,start,end,quantity\r\n" + rows),
+  });
+  await p.goto(power + "&view=upload");
+  await p.getByText("Or enter many records at once").click();
+  await p.fill("form:has(button[value=csv]) [name=site]", "Head office");
+  await p.fill("form:has(button[value=csv]) [name=supplier]", "Grid Energy");
+  await p.setInputFiles(
+    "[name=csv]",
+    sheetCsv("EL-1,2026-04-01,2026-09-30,30000\r\nEL-1 ,2026-10-01,2027-03-31,1\r\n"),
+  );
+  await assert.rejects(click(p, "csv"), /Row 3: reference EL-1 is already recorded/);
+  await p.goto(power + "&view=upload");
+  await p.getByText("Or enter many records at once").click();
+  await p.fill("form:has(button[value=csv]) [name=site]", "Head office");
+  await p.fill("form:has(button[value=csv]) [name=supplier]", "Grid Energy");
+  await p.setInputFiles(
+    "[name=csv]",
+    sheetCsv("EL-1,2026-04-01,2026-09-30,30000\r\nEL-2,01/10/2026,31/03/2027,20000\r\n"),
+  );
+  await click(p, "csv");
+  await p.goto(power);
+  await p.locator("summary").filter({ hasText: "Add another fuel" }).click();
+  await p.selectOption("[name=fuel]", "Business travel · car (petrol)");
+  await p.selectOption("[name=unit]", "km");
+  await click(p, "addFuel");
+  await p.goto(power + "&view=upload&stream=1");
+  await p.getByText("Or enter many records at once").click();
+  await p.fill("form:has(button[value=csv]) [name=site]", "Head office");
+  await p.fill("form:has(button[value=csv]) [name=supplier]", "Grid Energy");
+  await p.setInputFiles("[name=csv]", sheetCsv("MILES-26,2026-04-01,2027-03-31,10000\r\n"));
+  await click(p, "csv");
+  const typed = (
+    await db.query("select data from fp2.jobs where id=$1", [pid])
+  ).rows[0].data;
+  assert.equal(typed.questions[1], "Activity data");
+  assert.equal(typed.files.length, 2);
+  const row = await d.request.get(
+    origin + "/file?id=" + pid + "&file=" + typed.files[1].id,
+  );
+  assert.match(await row.text(), /EL-2,2026-10-01,2027-03-31,20000/);
+  await p.goto(power + "&view=answers");
+  await p.fill("[name=answer]", "Every month has a bill.");
+  await click(p, "submit");
+  await s.goto(power);
+  await click(s, "approve");
+  // A director cannot prepare, and signs off with a job title.
+  const prepare = await a.request.post(origin + "/action", {
+    headers: { Origin: origin },
+    form: { id: pid, action: "assign", assignee: "", version: await version(pid) },
+    maxRedirects: 0,
+  });
+  assert.match(prepare.headers().location, /error=/);
+  await a.goto(origin);
+  await a.getByText(/for your sign-off/).first().waitFor();
+  await a.getByText("Harbour Build Group:", { exact: false }).first().waitFor();
+  await a.goto(power);
+  await a.fill("[name=title]", "Managing Director");
+  await a.check("[name=confirm]");
+  await checkLayout(a, "director-signoff");
+  await click(a, "release");
+  const signed = (
+    await db.query("select stage,data from fp2.jobs where id=$1", [pid])
+  ).rows[0];
+  assert.equal(signed.stage, "Released");
+  assert.deepEqual(
+    [signed.data.director.name, signed.data.director.title],
+    ["Ada Lane", "Managing Director"],
+  );
+  await d.goto(power + "&view=report");
+  const report = await d.innerText("body");
+  assert.match(report, /Emissions by scope/);
+  assert.match(report, /Scope 2 · purchased energy/);
+  assert.match(report, /6\.548/); // 50,000 kWh × 0.13096 kg ÷ 1,000
+  assert.match(report, /Ada Lane \(Managing Director\)/);
+  const refused = await p.request.post(origin + "/plan", {
+    headers: { Origin: origin },
+    form: { current: pid },
+    maxRedirects: 0,
+  });
+  assert.match(decodeURIComponent(refused.headers().location), /owner or a director/);
+  await a.goto(origin + "/?view=plans");
+  await a.selectOption("[name=current]", pid);
+  await a.fill("[name=targets]", "Cut Scope 1 and 2 emissions by 42% by 2030.");
+  await a.fill("[name=completed]", "LED lighting at the depot.");
+  await a.check("[name=signoff]");
+  await assert.rejects(click(a, "plan"), /explain why they are left out/);
+  await a.goto(origin + "/?view=plans");
+  await a.selectOption("[name=current]", pid);
+  await a.fill("[name=targets]", "Cut Scope 1 and 2 emissions by 42% by 2030.");
+  await a.fill("[name=completed]", "LED lighting at the depot.");
+  await a.fill("[name=exclusions]", "No deliveries, waste or commuting in this pilot.");
+  await a.check("[name=signoff]");
+  await checkLayout(a, "carbon-reduction-plan");
+  await click(a, "plan");
+  const plan = (await db.query("select id,data from fp2.plans")).rows;
+  assert.equal(plan.length, 1);
+  assert.equal(plan[0].data.signer.name, "Ada Lane");
+  const planPdf = await d.request.get(origin + "/plan?id=" + plan[0].id);
+  assert.equal((await planPdf.body()).subarray(0, 4).toString(), "%PDF");
+  assert.equal(
+    (await o.request.get(origin + "/plan?id=" + plan[0].id)).status(),
+    404,
+  );
+  console.log(
+    "PASS: every scope from CSV, director sign-off and Carbon Reduction Plan",
+  );
   const scanned = await create();
   await p.goto(scanned + "&view=upload");
   const { createCanvas } = await import("@napi-rs/canvas");
@@ -898,6 +1051,7 @@ try {
     ).rows[0].k.includes("@"),
   );
   console.log("PASS: sign-in pauses after repeated failures");
+  site.kill();
   server.kill();
   await once(server, "exit");
   const saved = await backup({ connectionString: url });
@@ -922,6 +1076,7 @@ try {
   );
 } finally {
   await browser?.close();
+  site?.kill();
   server?.kill();
   smtp.close();
 

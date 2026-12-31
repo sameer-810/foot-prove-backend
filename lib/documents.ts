@@ -15,9 +15,17 @@ import {
   num,
   date,
   day,
+  tonnesText,
   type Job,
   type FileRow,
 } from "./ledger";
+import {
+  evidenceName,
+  fuelOnly,
+  scopeNames,
+  scopeOf,
+  type Scope,
+} from "./scopes";
 
 const ink = rgb(0.04, 0.15, 0.25),
   teal = rgb(0.05, 0.48, 0.45),
@@ -30,7 +38,7 @@ const ink = rgb(0.04, 0.15, 0.25),
   white = rgb(1, 1, 1);
 
 // The built-in PDF fonts cannot draw every character.
-function printable(font: PDFFont) {
+export function printable(font: PDFFont) {
   const supported = new Set(font.getCharacterSet());
   return (s: string) =>
     Array.from(
@@ -40,7 +48,12 @@ function printable(font: PDFFont) {
       .join("");
 }
 
-function wrap(text: string, font: PDFFont, size: number, width: number) {
+export function wrap(
+  text: string,
+  font: PDFFont,
+  size: number,
+  width: number,
+) {
   const out: string[] = [];
   let rest = text;
   do {
@@ -202,8 +215,12 @@ export async function reportPdf(j: Job) {
   function heading(value: string) {
     room(60);
     y -= 8;
-    text(value, left, y, 14, bold);
-    y -= 26;
+    // Long activity names wrap instead of running off the page.
+    const lines = wrap(safe(value), bold, 14, width);
+    lines.forEach((part, i) => {
+      text(part, left, y, 14, bold);
+      y -= i < lines.length - 1 ? 19 : 26;
+    });
   }
   // Label on the left, value on the right. Long values wrap underneath.
   function fact(label: string, value: string) {
@@ -309,7 +326,8 @@ export async function reportPdf(j: Job) {
   if (logo)
     page.drawImage(logo, { x: right - 56, y: y - 30, width: 56, height: 56 });
   y -= 62;
-  text("Fuel emissions return", left, y, 22, bold);
+  const fuelReport = fuelOnly(parts.map((p) => p.fuel));
+  text(fuelReport ? "Fuel emissions return" : "Emissions return", left, y, 22, bold);
   y -= 24;
   paragraph((j.org || "Northbank Security") + " for " + j.buyer, 12);
   paragraph(date(j.start) + " to " + date(j.end), 10, grey);
@@ -346,7 +364,12 @@ export async function reportPdf(j: Job) {
     const l = ledger(part);
     const name = parts.length > 1 ? (part.fuel || "Fuel") + ": " : "";
     fact(
-      name + "From " + part.files.length + " statements",
+      name +
+        "From " +
+        part.files.length +
+        (scopeOf(part.fuel).category === "Fuel combustion"
+          ? " statements"
+          : " " + evidenceName(part.fuel).toLowerCase() + "s"),
       l.tonnes(l.litres) + " t",
     );
     if (l.missing)
@@ -354,6 +377,22 @@ export async function reportPdf(j: Job) {
   }
   fact("Share estimated", summary.pct + "%");
   fact("Released", date(j.released!));
+  heading("Emissions by scope");
+  for (const s of [1, 2, 3] as Scope[]) {
+    if (!summary.scopes[s] && !parts.some((p) => scopeOf(p.fuel).scope === s))
+      continue;
+    fact(scopeNames[s], tonnesText(summary.scopes[s]) + " t");
+    if (s === 3)
+      for (const [category, t] of Object.entries(summary.categories))
+        if (
+          parts.some(
+            (p) =>
+              scopeOf(p.fuel).scope === 3 &&
+              scopeOf(p.fuel).category === category,
+          )
+        )
+          fact("   " + category, tonnesText(t) + " t");
+  }
   room(30);
   const after = badge("Evidence-linked", left, mint);
   if (parts.some((part) => ledger(part).estimate))
@@ -432,7 +471,13 @@ export async function reportPdf(j: Job) {
     const l = ledger(part),
       unit = part.unit || "L";
     if (parts.length > 1) paragraph(part.fuel || "Fuel", 11);
-    fact("Fuel used", num(l.total) + " " + unit);
+    fact(
+      scopeOf(part.fuel).category === "Fuel combustion"
+        ? "Fuel used"
+        : "Activity data",
+      num(l.total) + " " + unit,
+    );
+    fact("Scope", scopeNames[scopeOf(part.fuel).scope] + ", " + scopeOf(part.fuel).category);
     fact(
       part.factorId ? "Factor" : "Factor (demo value)",
       part.factor + " kg CO2e per " + (unit === "L" ? "litre" : unit),
@@ -466,8 +511,12 @@ export async function reportPdf(j: Job) {
     (reviewers.join(", ") || j.by || "") + ", " + when(j.approved!),
   );
   fact(
-    "Released by",
-    (j.ownerName || "The owner") + ", " + when(j.released!),
+    j.director ? "Signed off and released by" : "Released by",
+    (j.director
+      ? j.director.name + " (" + j.director.title + ")"
+      : j.ownerName || "The owner") +
+      ", " +
+      when(j.released!),
   );
   fact("Shared with", j.email);
   fact(
@@ -512,6 +561,9 @@ export function reportCsv(j: Job) {
       "Run",
       "Fuel",
       "Unit",
+      "Scope",
+      "Category",
+      "Signed off by",
       "Recorded",
       "Estimated",
       "Total",
@@ -544,6 +596,9 @@ export function reportCsv(j: Job) {
       String(j.run),
       p.fuel || "Diesel demo",
       p.unit || "L",
+      String(scopeOf(p.fuel).scope),
+      scopeOf(p.fuel).category,
+      j.director ? j.director.name + " (" + j.director.title + ")" : "",
       String(l.litres),
       String(l.estimate),
       String(l.total),
