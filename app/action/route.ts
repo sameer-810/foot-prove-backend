@@ -1,7 +1,8 @@
 import { reportPdf, reportCsv } from "../../lib/documents";
 import { impacts } from "../../lib/impact";
 import { possibleDuplicates } from "../../lib/phase3";
-import { correction, duplicateFiles, needsCheck } from "../../lib/evidence";
+import { needsCheck } from "../../lib/evidence";
+import { correction, duplicateFiles } from "../../lib/corrections";
 import { reuseMatch, type FileRow } from "../../lib/ledger";
 import { maskUpload } from "../../lib/mask";
 import { applicable } from "../../lib/rates";
