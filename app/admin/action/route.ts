@@ -1,0 +1,247 @@
+import { NextResponse } from "next/server";
+import { promisify } from "node:util";
+import { randomUUID, scrypt, timingSafeEqual, randomBytes } from "node:crypto";
+import { staff, ops, log, units, type Rate } from "../../../lib/platform";
+import { pool, hash, secure, secret } from "../../../lib/db";
+import { accountMail, validAddress } from "../../../lib/mail";
+export async function POST(req: Request) {
+  const origin = process.env.APP_ORIGIN;
+  if (!origin || req.headers.get("origin") !== origin)
+    return new Response(null, { status: 403 });
+  const f = await req.formData();
+  const v = (k: string) =>
+    String(f.get(k) || "")
+      .trim()
+      .slice(0, 250);
+  const a = v("action"),
+    cid = v("company"),
+    email = v("email").toLowerCase(),
+    plan = v("plan"),
+    seats = Number(v("seats"));
+  const go = (path = "") =>
+    NextResponse.redirect(origin + "/admin" + path, 303);
+  const who = await staff();
+  const fail = (message: string): never => {
+    throw new RangeError(message);
+  };
+  const view = ["invoice", "paid"].includes(a)
+    ? "billing"
+    : ["draft", "publish", "rate"].includes(a)
+      ? "factors"
+      : ["change", "request", "end"].includes(a)
+        ? "customer"
+        : "customers";
+  const back =
+    "?view=" +
+    view +
+    (view === "customer" ? "&id=" + encodeURIComponent(cid) : "");
+  try {
+    if (a === "login") {
+      const user = (
+        await pool.query("select * from fp2.staff where email=$1", [email])
+      ).rows[0];
+      const digest = (await promisify(scrypt)(
+        String(f.get("password") || ""),
+        user?.salt || secret(),
+        64,
+      )) as Buffer;
+      if (!user || !timingSafeEqual(digest, user.digest))
+        fail("Check your platform staff email and password.");
+      const key = secret();
+      await pool.query("delete from fp2.staff_sessions where expires<=now()");
+      await pool.query(
+        "insert into fp2.staff_sessions values($1,$2,now()+interval '4 hours')",
+        [hash(key), email],
+      );
+      await ops((db) => log(db, email, "Signed in"));
+      const res = go();
+      res.cookies.set("fp_ops", key, {
+        ...secure,
+        path: "/admin",
+        maxAge: 14400,
+      });
+      return res;
+    }
+    if (!who) return new Response(null, { status: 403 });
+    if (a === "logout") {
+      await pool.query("delete from fp2.staff_sessions where token=$1", [
+        who.token,
+      ]);
+      const res = go();
+      res.cookies.set("fp_ops", "", { ...secure, path: "/admin", maxAge: 0 });
+      return res;
+    }
+    const dest = await ops(async (db) => {
+      const audit = (msg: string, id?: string) => log(db, who.who, msg, id);
+      if (a === "draft" || a === "rate") {
+        const fuel = v("fuel"),
+          unit = v("unit"),
+          kg = Number(v("kg"));
+        if (
+          !fuel ||
+          fuel === "demo" ||
+          !units.includes(unit) ||
+          !Number.isFinite(kg) ||
+          kg <= 0 ||
+          kg > 100000000
+        )
+          fail("Enter an activity, supported unit and positive factor.");
+        const rate: Rate = { fuel, unit, kg };
+        if (a === "draft") {
+          if(v("ends")&&v("ends")<v("starts"))fail("Check the effective dates.");
+          if (!v("name") || !v("source") || !v("starts"))
+            fail("Give the set a name, source and effective date.");
+          const id = (
+            await db.query(
+              "insert into fp2.library(name,source,starts,rates,ends,geography) values($1,$2,$3,$4,$5,$6) returning id",
+              [v("name"), v("source"), v("starts"), JSON.stringify([rate]),v("ends")||null,"UK"],
+            )
+          ).rows[0].id;
+          await audit("Created draft " + v("name"));
+          return back + "&set=" + id;
+        }
+        const set = (
+          await db.query(
+            "select * from fp2.library where id=$1 and published is null for update",
+            [v("set")],
+          )
+        ).rows[0];
+        if (!set) fail("Only drafts can be changed.");
+        const values = set.rates.filter(
+          (r: Rate) => r.fuel !== fuel || r.unit !== unit,
+        );
+        await db.query("update fp2.library set rates=$1 where id=$2", [
+          JSON.stringify([...values, rate]),
+          v("set"),
+        ]);
+        await audit("Updated draft " + set.name + " · " + fuel + " / " + unit);
+        return back + "&set=" + v("set");
+      }
+      if (a === "publish") {
+        if (!v("confirm"))
+          fail("Confirm the source, date and rates before publishing.");
+        const set = (
+          await db.query(
+            "update fp2.library set published=now() where id=$1 and published is null returning name",
+            [v("set")],
+          )
+        ).rows[0];
+        if (!set) fail("This set is already published or unavailable.");
+        await audit("Published " + set.name);
+        return back + "&set=" + v("set");
+      }
+      if (
+        ["create", "change", "invoice"].includes(a) &&
+        ![
+          "pilot",
+          "subscription",
+          ...(a === "change" ? ["existing"] : []),
+        ].includes(plan)
+      )
+        fail("Choose a plan.");
+      if (
+        ["create", "change"].includes(a) &&
+        (!Number.isInteger(seats) || seats < 3 || seats > 10000)
+      )
+        fail("Choose between 3 and 10,000 seats.");
+      if (a === "create") {
+        const id = randomUUID(),
+          key = secret();
+        if (!v("name") || !v("owner") || !validAddress(email) || !v("term"))
+          fail("Enter company and owner details and a plan date.");
+        await db.query(
+          "select fp2.create_customer($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+          [
+            id,
+            v("name"),
+            v("owner"),
+            email,
+            plan,
+            seats,
+            v("term"),
+            secret(),
+            randomBytes(64),
+            hash(key),
+          ],
+        );
+        await audit(
+          "Created customer · " + plan + " · " + seats + " seats",
+          id,
+        );
+        await accountMail(email, "owner", origin + "/?view=join#" + key);
+        return "?view=customer&id=" + id;
+      }
+      await db.query("select pg_advisory_xact_lock(hashtext($1::text))", [cid]);
+      const c = (
+        await db.query("select * from fp2.customers where id=$1", [cid])
+      ).rows[0];
+      if (!c || c.closed) fail("Customer unavailable or closed.");
+      if (a === "change") {
+        const analyst = v("analyst").toLowerCase();
+        if (analyst && (!validAddress(analyst) || analyst === who.who))
+          fail("Use a separate analyst email.");
+        if (seats < Number(c.used) + Number(c.pending))
+          fail("Seats cannot be fewer than active and pending members.");
+        if (plan !== "existing" && !v("term"))
+          fail("Enter a renewal or end date.");
+        await db.query(
+          "update fp2.companies set seats=$1,plan=$2,until_at=$3::date,analyst=$4 where id=$5",
+          [seats, plan, v("term") || null, analyst || null, cid],
+        );
+        await audit(
+          "Seats " +
+            c.seats +
+            " → " +
+            seats +
+            " · " +
+            c.plan +
+            " → " +
+            plan +
+            " · term " +
+            (v("term") || "open") +
+            " · reviewer " +
+            (analyst || "in-house"),
+          cid,
+        );
+      } else if (a === "request") {
+        if (!v("reason")) fail("Explain why support access is needed.");
+        await db.query(
+          "insert into fp2.support(company,staff,reason) values($1,$2,$3)",
+          [cid, who.who, v("reason")],
+        );
+        await audit("Requested time-limited support", cid);
+      } else if (a === "end") {
+        const r = await db.query(
+          "update fp2.support set ended=now() where company=$1 and staff=$2 and ended is null",
+          [cid, who.who],
+        );
+        if (!r.rowCount) fail("Access is already closed.");
+        await audit("Closed support request", cid);
+      } else if (a === "invoice") {
+        if (!v("due") || v("due") < new Date().toISOString().slice(0, 10))
+          fail("Choose a due date today or later.");
+        const id = randomUUID();
+        await db.query(
+          "insert into fp2.orders(id,company,plan,amount,details,provider,due) values($1,$2,$3,$4,'{}','Staff invoice',$5)",
+          [id, cid, plan, plan === "pilot" ? 90000 : 54000, v("due")],
+        );
+        await audit("Issued " + plan + " invoice " + id, cid);
+      } else if (a === "paid" && v("confirm")) {
+        const r = await db.query(
+          "update fp2.orders set paid=now() where id=$1 and company=$2 and due is not null and paid is null",
+          [v("invoice"), cid],
+        );
+        if (!r.rowCount) fail("Invoice unavailable or already paid.");
+        await audit("Recorded payment for " + v("invoice"), cid);
+      } else fail("Choose a valid action.");
+      return back;
+    });
+    return go(dest + "&saved=1");
+  } catch (e) {
+    const err =
+      e instanceof RangeError
+        ? e.message
+        : "Unable to save. Check for duplicate entries, dates or pending requests.";
+    return go(back + "&error=" + encodeURIComponent(err));
+  }
+}
