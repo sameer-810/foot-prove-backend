@@ -7,7 +7,7 @@ export async function staff() {
   const token = hash(raw);
   const who = (
     await pool.query(
-      "select staff from fp2.staff_sessions where token=$1 and expires>now()",
+      "select fp2.staff_mail($1) as staff",
       [token],
     )
   ).rows[0]?.staff;

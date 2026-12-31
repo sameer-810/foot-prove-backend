@@ -180,6 +180,68 @@ export async function platform({
   assert.equal((await newOwner.request.get(url + "/export")).status(), 403);
   await newOwner.close();
   messages.length = 0;
+  // Platform staff add and remove other staff logins from the dashboard.
+  const shownLink = async () => {
+    const box = admin.locator("[aria-label='Setup link']");
+    await box.waitFor();
+    return box.inputValue();
+  };
+  await admin.goto(url + "?view=staff");
+  await admin.getByText("＋ Add platform staff", { exact: true }).click();
+  await admin.fill("[name=email]", "second@footprove.example");
+  await click(admin, "staffAdd");
+  const staffLink = await shownLink();
+  assert.match(staffLink, /\/admin\?view=setup#[a-f0-9]{64}$/);
+  assert(!admin.url().includes("#"));
+  const second = await page(null);
+  await second.goto(staffLink);
+  await second.fill("[name=password]", "second-staff-test");
+  await second.fill("[name=repeat]", "second-staff-test");
+  await click(second, "setup");
+  assert.match(await second.innerText("body"), /Platform staff/);
+  await second.goto(url + "?view=staff");
+  assert.match(await second.innerText("body"), /second@footprove\.example · You/);
+  await admin.goto(url + "?view=staff");
+  await click(admin, "staffRemove");
+  await second.goto(url);
+  await second.getByText("Staff login", { exact: true }).waitFor();
+  assert.match(
+    await second.evaluate(async () => {
+      const f = new FormData();
+      f.set("action", "login");
+      f.set("email", "second@footprove.example");
+      f.set("password", "second-staff-test");
+      return (await fetch("/admin/action", { method: "POST", body: f })).url;
+    }),
+    /Check%20your%20platform%20staff/,
+  );
+  await second.close();
+  // Platform staff add a person with any role to a customer company.
+  await admin.goto(detail);
+  await admin.getByText("＋ Add a person", { exact: true }).click();
+  await admin.fill("details [name=email]", "director@northbank.example");
+  await admin.selectOption("details [name=role]", "Approver");
+  await click(admin, "invite");
+  const memberLink = await shownLink();
+  await admin.getByText("director@northbank.example").waitFor();
+  const director = await page(null);
+  await director.goto(memberLink);
+  await director.fill("[name=name]", "Nadia Director");
+  await director.fill("[name=password]", "director-test-pass");
+  await director.fill("[name=repeat]", "director-test-pass");
+  await click(director, "finish");
+  await director.close();
+  assert.equal(
+    (
+      await db.query(
+        "select m.role from fp2.members m join fp2.accounts a on a.member=m.id where a.email='director@northbank.example' and m.company=$1",
+        [company],
+      )
+    ).rows[0].role,
+    "Approver",
+  );
+  console.log("PASS: staff logins added and removed, people added to a company with a role");
+  messages.length = 0;
   await admin.goto(url + "?view=audit");
   await checkLayout(admin, "admin-audit");
   const csv = await (await admin.request.get(url + "/export")).text();

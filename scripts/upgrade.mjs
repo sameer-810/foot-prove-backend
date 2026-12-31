@@ -13,6 +13,7 @@ try {
   await db.query(readFileSync("database/director.sql", "utf8"));
 
   await db.query(readFileSync("database/staff-roles.sql", "utf8"));
+  await db.query(readFileSync("database/staff-accounts.sql", "utf8"));
   console.log("Account, access and platform controls ready");
 } finally {
   await db.end();

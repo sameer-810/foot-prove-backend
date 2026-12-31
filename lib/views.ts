@@ -315,6 +315,10 @@ async function admin(p: Args) {
           "select l.*,c.name from fp2.platform_log l left join fp2.customers c on c.id=l.company order by seq desc",
         ),
       };
+    if (view === "staff")
+      return {
+        staff: await rows("select * from fp2.staff_logins($1)", [who.token]),
+      };
     const customers = await rows("select * from fp2.customers order by name");
     if (view === "billing")
       return {
@@ -329,6 +333,12 @@ async function admin(p: Args) {
         customers,
         team: c
           ? await rows("select * from fp2.staff_team($1,$2)", [who.token, c.id])
+          : [],
+        pending: c
+          ? await rows("select * from fp2.staff_pending($1,$2)", [
+              who.token,
+              c.id,
+            ])
           : [],
         tickets: c
           ? await rows(

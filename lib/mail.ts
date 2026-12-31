@@ -70,7 +70,9 @@ export function accountMail(to: string, role: string, url: string) {
   const subject =
     role === "owner"
       ? "Set up your Footprove owner account"
-      : role === "reset"
+      : role === "staff"
+        ? "Set up your Footprove platform admin login"
+        : role === "reset"
         ? "Reset your Footprove password"
         : "Join Footprove as " + role;
   const info =

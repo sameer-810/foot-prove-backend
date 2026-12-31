@@ -110,6 +110,7 @@ try {
   await db.query(readFileSync("database/protection.sql", "utf8"));
   await db.query(readFileSync("database/director.sql", "utf8"));
   await db.query(readFileSync("database/staff-roles.sql", "utf8"));
+  await db.query(readFileSync("database/staff-accounts.sql", "utf8"));
   await db.query("alter role fp2_server password '" + pw + "'");
   // The frontend (the website, port 4281) passes forms to the backend (port 4282)
   // and reads every screen's data from it, as on Vercel and Render.

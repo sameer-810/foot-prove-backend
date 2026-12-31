@@ -14,6 +14,8 @@ const scripts = [
   "completion",
   "protection",
   "director",
+  "staff-roles",
+  "staff-accounts",
 ];
 const quote = (name) => '"' + name.replaceAll('"', '""') + '"';
 

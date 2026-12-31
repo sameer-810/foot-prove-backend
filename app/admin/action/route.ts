@@ -31,13 +31,20 @@ export async function POST(req: Request) {
   const fail = (message: string): never => {
     throw new RangeError(message);
   };
-  const view = ["invoice", "paid"].includes(a)
+  const view = a === "setup"
+    ? "setup"
+    : ["invoice", "paid"].includes(a)
     ? "billing"
     : ["draft", "publish", "rate"].includes(a)
       ? "factors"
-      : ["change", "request", "end", "role"].includes(a)
+      : ["change", "request", "end", "role", "invite", "uninvite"].includes(a)
         ? "customer"
-        : "customers";
+        : ["staffAdd", "staffCancel", "staffRemove"].includes(a)
+          ? "staff"
+          : "customers";
+  // A new setup link, shown once to the staff member who made it. It goes
+  // after the # so it never reaches a server log.
+  let shown = "";
   const back =
     "?view=" +
     view +
@@ -46,7 +53,10 @@ export async function POST(req: Request) {
     if (a === "login") {
       const attempt = await attempts("staff", email, address(req));
       const user = (
-        await pool.query("select * from fp2.staff where email=$1", [email])
+        await pool.query(
+          "select * from fp2.staff where email=$1 and removed is null",
+          [email],
+        )
       ).rows[0];
       const digest = (await promisify(scrypt)(
         String(f.get("password") || ""),
@@ -73,6 +83,30 @@ export async function POST(req: Request) {
       });
       return res;
     }
+    if (a === "setup") {
+      const pass = String(f.get("password") || "");
+      if (pass.length < 12 || pass.length > 256 || pass !== f.get("repeat"))
+        fail("Use 12–256 characters and enter the same password twice.");
+      const salt = secret(),
+        key = secret();
+      const digest = (await promisify(scrypt)(pass, salt, 64)) as Buffer;
+      const joined = (
+        await pool.query("select fp2.staff_finish($1,$2,$3,$4) as email", [
+          hash(String(f.get("token") || "")),
+          salt,
+          digest,
+          hash(key),
+        ])
+      ).rows[0].email;
+      if (!joined) fail("This setup link is invalid or expired. Ask for a new one.");
+      const res = go();
+      res.cookies.set("fp_ops", key, {
+        ...secure,
+        path: "/admin",
+        maxAge: 14400,
+      });
+      return res;
+    }
     if (!who) return new Response(null, { status: 403 });
     if (a === "logout") {
       await pool.query("delete from fp2.staff_sessions where token=$1", [
@@ -84,6 +118,27 @@ export async function POST(req: Request) {
     }
     const dest = await ops(async (db) => {
       const audit = (msg: string, id?: string) => log(db, who.who, msg, id);
+      if (a === "staffAdd") {
+        if (!validAddress(email)) fail("Enter a valid email.");
+        const key = secret();
+        await db.query("select fp2.staff_add($1,$2,$3)", [
+          who.token,
+          email,
+          hash(key),
+        ]);
+        await accountMail(email, "staff", origin + "/admin?view=setup#" + key);
+        shown = "staff#" + key;
+        return "?view=staff";
+      }
+      if (a === "staffCancel" || a === "staffRemove") {
+        await db.query(
+          a === "staffCancel"
+            ? "select fp2.staff_cancel($1,$2)"
+            : "select fp2.staff_remove($1,$2)",
+          [who.token, email],
+        );
+        return "?view=staff";
+      }
       if (a === "draft" || a === "rate") {
         const fuel = v("fuel"),
           unit = v("unit"),
@@ -180,6 +235,7 @@ export async function POST(req: Request) {
           id,
         );
         await accountMail(email, "owner", origin + "/?view=join#" + key);
+        shown = "member#" + key;
         return "?view=customer&id=" + id;
       }
       await db.query("select pg_advisory_xact_lock(hashtext($1::text))", [cid]);
@@ -221,6 +277,24 @@ export async function POST(req: Request) {
           v("member"),
           v("role"),
         ]);
+      } else if (a === "invite") {
+        if (!validAddress(email)) fail("Enter a valid email.");
+        const key = secret();
+        await db.query("select fp2.staff_invite($1,$2,$3,$4,$5)", [
+          who.token,
+          cid,
+          email,
+          v("role"),
+          hash(key),
+        ]);
+        await accountMail(email, v("role"), origin + "/?view=join#" + key);
+        shown = "member#" + key;
+      } else if (a === "uninvite") {
+        await db.query("select fp2.staff_uninvite($1,$2,$3)", [
+          who.token,
+          cid,
+          email,
+        ]);
       } else if (a === "request") {
         if (!v("reason")) fail("Explain why support access is needed.");
         await db.query(
@@ -254,7 +328,7 @@ export async function POST(req: Request) {
       } else fail("Choose a valid action.");
       return back;
     });
-    return go(dest + "&saved=1");
+    return go(dest + "&saved=1" + (shown ? "&link=" + shown : ""));
   } catch (e) {
     // Messages the database gives for role changes, worded for staff.
     const told: Record<string, string> = {
@@ -262,6 +336,17 @@ export async function POST(req: Request) {
       "Choose a role": "Choose a role.",
       "Member not found": "That member is not in this company.",
       "They already have that role": "They already have that role.",
+      "Enter a valid email": "Enter a valid email.",
+      "Already platform staff": "That person is already platform staff.",
+      "Invitation unavailable": "That invitation has already been used or cancelled.",
+      "You cannot remove yourself":
+        "You can't remove your own login. Ask another platform admin.",
+      "Staff login not found": "That staff login no longer exists.",
+      "Customer unavailable or closed": "This customer is closed.",
+      "Email already used":
+        "That email already has a Footprove login or a pending invitation.",
+      "No free seats":
+        "All seats are in use or reserved. Raise the seat limit under Plan first.",
       "Make another member Owner first":
         "A company needs an active Owner. Make another member Owner first.",
       "Reassign active work first":
@@ -273,6 +358,12 @@ export async function POST(req: Request) {
         ? e.message
         : said ||
           "Unable to save. Check for duplicate entries, dates or pending requests.";
-    return go(back + "&error=" + encodeURIComponent(err));
+    const token = String(f.get("token") || "");
+    return go(
+      back +
+        "&error=" +
+        encodeURIComponent(err) +
+        (a === "setup" && /^[A-Za-z0-9_-]{20,}$/.test(token) ? "#" + token : ""),
+    );
   }
 }
