@@ -53,6 +53,9 @@ export async function POST(req: Request) {
   // A new setup link, shown once to the staff member who made it. It goes
   // after the # so it never reaches a server log.
   let shown = "";
+  // Sent only after the database work below has committed, so a slow or
+  // failing mail server can never undo (or hold open) the real work.
+  let mail: { to: string; role: string; url: string } | null = null;
   const back =
     "?view=" +
     view +
@@ -140,7 +143,7 @@ export async function POST(req: Request) {
           email,
           hash(key),
         ]);
-        await accountMail(email, "staff", origin + "/admin?view=setup#" + key);
+        mail = { to: email, role: "staff", url: origin + "/admin?view=setup#" + key };
         shown = "staff#" + key;
         return "?view=staff";
       }
@@ -248,7 +251,7 @@ export async function POST(req: Request) {
           "Created customer · " + plan + " · " + seats + " seats",
           id,
         );
-        await accountMail(email, "owner", origin + "/?view=join#" + key);
+        mail = { to: email, role: "owner", url: origin + "/?view=join#" + key };
         shown = "member#" + key;
         return "?view=customer&id=" + id;
       }
@@ -301,7 +304,7 @@ export async function POST(req: Request) {
           v("role"),
           hash(key),
         ]);
-        await accountMail(email, v("role"), origin + "/?view=join#" + key);
+        mail = { to: email, role: v("role"), url: origin + "/?view=join#" + key };
         shown = "member#" + key;
       } else if (a === "reset") {
         const key = secret();
@@ -313,7 +316,7 @@ export async function POST(req: Request) {
             hash(key),
           ])
         ).rows[0].email;
-        await accountMail(to, "reset", origin + "/?view=join#" + key);
+        mail = { to, role: "reset", url: origin + "/?view=join#" + key };
         shown = "reset#" + key;
       } else if (a === "uninvite") {
         await db.query("select fp2.staff_uninvite($1,$2,$3)", [
@@ -354,6 +357,14 @@ export async function POST(req: Request) {
       } else fail("Choose a valid action.");
       return back;
     });
+    const m = mail as { to: string; role: string; url: string } | null;
+    if (m) {
+      try {
+        await accountMail(m.to, m.role, m.url);
+      } catch (e) {
+        console.error("Mail failed:", e instanceof Error ? e.message : e);
+      }
+    }
     return go(dest + "&saved=1" + (shown ? "&link=" + shown : ""));
   } catch (e) {
     // Messages the database gives for role changes, worded for staff.

@@ -33,6 +33,9 @@ export async function POST(req: Request) {
   const actor =
     action === "invite" || action==="reinvite" || action === "cancel" ? await identity() : null;
   const db = await pool.connect();
+  // Sent only after the transaction below commits, so a slow or failing
+  // mail server can never undo (or hold open) the database work.
+  let mail: { to: string; role: string; url: string } | null = null;
   try {
     if (action === "finish") {
       const pass = String(f.get("password") || "");
@@ -152,13 +155,20 @@ export async function POST(req: Request) {
           reset ? "30 minutes" : "48 hours",
         ],
       );
-      await accountMail(email, role, origin + "/?view=join#" + key);
+      mail = { to: email, role, url: origin + "/?view=join#" + key };
     }
     await db.query(
       "insert into fp2.account_events(company,actor,action) values($1,$2,$3)",
       [company, member, action],
     );
     await db.query("commit");
+    if (mail) {
+      try {
+        await accountMail(mail.to, mail.role, mail.url);
+      } catch (e) {
+        console.error("Mail failed:", e instanceof Error ? e.message : e);
+      }
+    }
     return go(reset ? done : team);
   } catch (e) {
     await db.query("rollback");
