@@ -56,6 +56,37 @@ export async function POST(req: Request) {
       response.cookies.set("fp2", session, { ...secure, maxAge: 28800 });
       return response;
     }
+    if (action === "create" || action === "setpass") {
+      const who = await identity();
+      if (!who) return go("/");
+      const pass = String(f.get("password") || "");
+      if (pass.length < 12 || pass.length > 256 || pass !== f.get("repeat"))
+        throw new RangeError(
+          "Use 12–256 characters and enter the same password twice.",
+        );
+      const salt = secret();
+      const digest = await promisify(scrypt)(pass, salt, 64);
+      await db.query("begin");
+      await db.query("set local role fp2_app");
+      await db.query("select set_config('fp.actor',$1,true)", [who]);
+      if (action === "create")
+        await db.query("select fp2.member_create($1,$2,$3,$4,$5,$6)", [
+          get("name"),
+          get("username"),
+          get("contact"),
+          get("role"),
+          salt,
+          digest,
+        ]);
+      else
+        await db.query("select fp2.member_password_set($1,$2,$3)", [
+          get("member"),
+          salt,
+          digest,
+        ]);
+      await db.query("commit");
+      return go(team);
+    }
     if (!["invite","reinvite", "cancel", "forgot"].includes(action))
       return new Response(null, { status: 400 });
     checkRecipient(email);
@@ -167,19 +198,38 @@ export async function POST(req: Request) {
         await accountMail(mail.to, mail.role, mail.url);
       } catch (e) {
         console.error("Mail failed:", e instanceof Error ? e.message : e);
+        if (!reset)
+          return go(team + "&error=" + encodeURIComponent("Invitation saved, but email delivery failed. Check the sender settings, then resend the invitation from Team."));
       }
     }
     return go(reset ? done : team);
   } catch (e) {
     await db.query("rollback");
     if (reset) return go(done);
+    // Messages the database gives for a direct create or reset, worded for an Owner.
+    const told: Record<string, string> = {
+      "Only owners can manage invitations": "Only owners can manage invitations.",
+      "Choose a role": "Choose Preparer, Reviewer or Approver.",
+      "Enter their name": "Enter their name.",
+      "Choose a username between 3 and 80 characters":
+        "Choose a username between 3 and 80 characters.",
+      "Enter a valid email, or leave it blank":
+        "Enter a valid email, or leave it blank.",
+      "Customer unavailable or closed": "This company is closed.",
+      "No free seats":
+        "All seats are in use or reserved. Ask the platform admin to raise the seat limit.",
+      "That username is taken": "That username is already in use.",
+      "Member not found": "That member is not in this company.",
+    };
+    const said = e instanceof Error ? told[e.message] : undefined;
     return go(
       back +
         "&error=" +
         encodeURIComponent(
           e instanceof RangeError
             ? e.message
-            : "Unable to complete this request. Check the link or try again.",
+            : said ||
+              "Unable to complete this request. Check the link or try again.",
         ) +
         (action === "finish" && /^[a-f0-9]{64}$/.test(token)
           ? "#" + token

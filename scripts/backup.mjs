@@ -22,6 +22,7 @@ export const scripts = [
   "director",
   "staff-roles",
   "staff-accounts",
+  "direct-accounts",
 ];
 const quote = (name) => '"' + name.replaceAll('"', '""') + '"';
 

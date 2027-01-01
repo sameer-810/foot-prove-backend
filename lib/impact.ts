@@ -1,4 +1,4 @@
-import {fuels,type Row} from "./ledger";
+import {fuels,unitRatio,type Row} from "./ledger";
 import {applicable} from "./rates";
 import type {PoolClient} from "pg";
 export function changedSources(part:Row["data"], jobs:Row[]){
@@ -8,7 +8,7 @@ export function changedSources(part:Row["data"], jobs:Row[]){
  seen.add(id);
  const source=jobs.find(r=>r.id===id);
  if(!source||jobs.some(r=>r.data.previous===id&&r.stage==="Released"))changed.add(id);
- if(source)for(const s of fuels(source.data))if(s.fuel===part.fuel&&s.unit===part.unit)visit(s.reused);
+ if(source)for(const s of fuels(source.data))if(s.fuel===part.fuel&&unitRatio(s.unit,part.unit)!==undefined)visit(s.reused);
  }
  visit(part.reused);return [...changed];
 }

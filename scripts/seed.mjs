@@ -109,6 +109,7 @@ else if (mode === "init") {
 
   await db.query(readFileSync("database/staff-roles.sql", "utf8"));
   await db.query(readFileSync("database/staff-accounts.sql", "utf8"));
+  await db.query(readFileSync("database/direct-accounts.sql", "utf8"));
     writeFileSync(resolve(root, "accounts.txt"), accounts.join("\n"), {
       mode: 0o600,
       flag: "wx",

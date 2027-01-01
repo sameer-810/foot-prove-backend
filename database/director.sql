@@ -65,11 +65,18 @@ alter table fp2.notices add column if not exists actor uuid default fp2.actor();
 
 -- Emails: directors hear when a report is ready for sign-off, and anyone can
 -- ask for one weekly summary per open request.
+-- UK Monday at 09:00, with catch-up after downtime and a stable weekly key.
+create or replace function fp2.summary_week(at_time timestamptz) returns text language sql immutable set search_path='' as $$
+select case when at_time at time zone 'Europe/London' >= date_trunc('week',at_time at time zone 'Europe/London')+interval '9 hours'
+then to_char(at_time at time zone 'Europe/London','IYYY-IW') end
+$$;
+revoke all on function fp2.summary_week(timestamptz) from public;
+grant execute on function fp2.summary_week(timestamptz) to fp2_server;
 create or replace function fp2.schedule_mail() returns table(id uuid,email text,body text,job uuid) language plpgsql security definer set search_path='' as $$
 begin
 insert into fp2.notices(member,job,body,kind) select m.id,j.id,(j.data->>'buyer')||' · Due within a week','due' from fp2.members m join fp2.jobs j on j.company=m.company where j.stage<>'Released' and (j.data->>'due')::date between current_date and current_date+7 and not m.suspended on conflict do nothing;
-insert into fp2.notices(member,job,body,kind) select m.id,j.id,(j.data->>'buyer')||' · Weekly summary','weekly-'||to_char(current_date,'IYYY-IW') from fp2.members m join fp2.jobs j on j.company=m.company join fp2.profiles p on p.member=m.id
- where j.stage<>'Released' and p.settings->>'weekly'='true' and not m.suspended
+insert into fp2.notices(member,job,body,kind) select m.id,j.id,(j.data->>'buyer')||' · Weekly summary: '||j.stage||'. Due '||(j.data->>'due'),'weekly-'||fp2.summary_week(now()) from fp2.members m join fp2.jobs j on j.company=m.company join fp2.profiles p on p.member=m.id
+ where j.stage<>'Released' and p.settings->>'weekly'='true' and not m.suspended and fp2.summary_week(now()) is not null
  and (m.role in ('Owner','Approver') or coalesce(nullif(j.data->>(case when m.role='Reviewer' then 'reviewer' else 'assignee' end),''),m.id::text)=m.id::text) on conflict do nothing;
 return query
 with queue as (
@@ -77,7 +84,7 @@ select n.id,a.email,n.body,n.job from fp2.notices n join fp2.members m on m.id=n
 where not m.suspended and not c.closed and not n.mailed and n.created>now()-interval '7 days' and coalesce(n.retry,now())<=now() and n.attempts<8 and
 (m.role in ('Owner','Approver') or coalesce(nullif(j.data->>(case when m.role='Reviewer' then 'reviewer' else 'assignee' end),''),m.id::text)=m.id::text)
 and ((n.kind='due' and j.stage<>'Released' and p.settings->>'due'='true') or (n.body like '%Returned' and j.stage='Returned' and p.settings->>'returned'='true') or (n.body like '%Released' and (p.settings->>'released'='true' or (m.role='Owner' and c.settings->>'releaseEmail'='true'))) or (n.body like '%Review' and j.stage='Review' and m.id::text=j.data->>'reviewer') or (n.kind like 'remind%' and j.stage<>'Released')
- or (n.kind like 'weekly%' and j.stage<>'Released' and p.settings->>'weekly'='true')
+ or (n.kind='weekly-'||fp2.summary_week(now()) and j.stage<>'Released' and p.settings->>'weekly'='true')
  or (n.body like '%Approved' and j.stage='Approved' and m.role in ('Owner','Approver') and p.settings->>'approved'='true'))
 order by n.created limit 10 for update of n skip locked)
 update fp2.notices n set attempts=n.attempts+1,retry=now()+interval '10 minutes' from queue q where q.id=n.id returning n.id,q.email,n.body,n.job;

@@ -8,7 +8,8 @@ import { maskUpload } from "../../lib/mask";
 import { applicable } from "../../lib/rates";
 import { checkRecipient, deliver } from "../../lib/mail";
 import { isStaff, staffLogin } from "../../lib/platform";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { dispatchSafely } from "../../lib/dispatch";
 import { randomInt, randomUUID } from "node:crypto";
 import {
   hash,
@@ -1071,6 +1072,7 @@ export async function POST(req: Request) {
             (action === "addFuel" ? root.streams!.length : index);
     });
 
+    if (["submit", "return", "approve", "release"].includes(action)) after(dispatchSafely);
     if (action === "upload" && req.headers.get("X-Footprove-Batch") === "1")
       return Response.json({ dest, version: Number(field("version")) + 1 });
     return go(dest);

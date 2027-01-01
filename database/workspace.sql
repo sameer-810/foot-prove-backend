@@ -43,12 +43,13 @@ begin
  insert into fp2.companies(id,name,plan,until_at) values(o.company,o.details->>'company',o.plan,until_date);
  insert into fp2.members values(m,o.company,o.details->>'name','Owner');
  insert into fp2.accounts values(m,o.details->>'email',o.details->>'salt',decode(o.details->>'digest','hex'));
- insert into fp2.sessions values(session_key,m,now()+interval '8 hours');
+ if session_key is not null then insert into fp2.sessions values(session_key,m,now()+interval '8 hours');end if;
  else
  update fp2.companies set plan=o.plan,until_at=until_date where id=o.company and not closed;
  select id into m from fp2.members where company=o.company and role='Owner';
  end if;
- update fp2.orders set paid=now(),provider=via,reference=ref,details='{}' where id=oid;
+ -- Retain only the return-path identity; discard password-derived signup data.
+ update fp2.orders set paid=now(),provider=via,reference=ref,details=jsonb_build_object('activatedMember',m,'signup',o.details ? 'salt') where id=oid;
  insert into fp2.account_events(company,actor,action) values(o.company,m,'Activated '||o.plan||' via '||via);
  return m;
 end$$;

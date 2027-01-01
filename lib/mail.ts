@@ -1,4 +1,5 @@
 import nodemailer from "nodemailer";
+import { gmailTransport } from "./gmail-config.mjs";
 
 export const local = () =>
   /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.APP_ORIGIN || "");
@@ -31,7 +32,7 @@ export async function deliver(to: string, data: Message) {
   checkRecipient(to);
   const invite = "link" in data;
   const subject = invite
-    ? (data.org || "Northbank Security") + " shared a fuel report"
+    ? (data.org || "Footprove") + " shared a report"
     : "Your Footprove verification code";
   const warning = local()
     ? "This test link only opens on the computer running Footprove."
@@ -51,7 +52,7 @@ export async function deliver(to: string, data: Message) {
     : "Report code " + data.code + "\n\n" + body;
   const html =
     '<div style="max-width:560px;margin:auto;font:16px/1.6 Arial;color:#0a2540"><h2 style="background:#0a2540;color:white;padding:16px">Footprove</h2><h3>' +
-    subject +
+    escape(subject) +
     "</h3><p>" +
     escape(body).replaceAll("\n", "<br>") +
     "</p>" +
@@ -121,18 +122,14 @@ async function sendMail(
             secure: false,
             ignoreTLS: true,
           }
-        : {
-            host: "smtp.gmail.com",
-            port: 465,
-            secure: true,
-            auth: { user, pass },
-          }),
+        : gmailTransport(user, pass)),
       connectionTimeout: 10000,
       greetingTimeout: 10000,
       socketTimeout: 15000,
       disableFileAccess: true,
       disableUrlAccess: true,
     });
+    try {
     const result = await smtp.sendMail({
       from: { name: "Footprove", address: user },
       to: { name: "", address: to },
@@ -141,6 +138,9 @@ async function sendMail(
       html,
     });
     if (result.accepted.length !== 1) throw Error("Not accepted: " + JSON.stringify(result));
+    } finally {
+      smtp.close();
+    }
   } catch (e) {
     console.error("Gmail send failed:", e instanceof Error ? e.message : e);
     throw new RangeError(

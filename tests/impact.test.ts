@@ -16,3 +16,14 @@ test("Fields use individual scores and preserve the review thresholds",()=>{
  const checks=needsCheck({files:[{reading:r,id:"x"}]} as Job);
  assert.deepEqual(checks.map(c=>c.id),["x.litres"]);
 });
+test("Corrections propagate through converted reuse without following unrelated units",()=>{
+ const rows=[
+  {id:"one",stage:"Released",data:{fuel:"Diesel",unit:"t"}},
+  {id:"two",stage:"Released",data:{fuel:"Diesel",unit:"t",reused:"one"}},
+  {id:"fix",stage:"Released",data:{previous:"one"}},
+ ] as Row[];
+ assert.deepEqual(changedSources({fuel:"Diesel",unit:"kg",reused:"two"} as Job,rows),["one"]);
+ assert.deepEqual(changedSources({fuel:"Diesel",unit:"L",reused:"two"} as Job,rows),[]);
+ rows[1].data.reused="two";
+ assert.deepEqual(changedSources({fuel:"Diesel",unit:"kg",reused:"two"} as Job,rows),[]);
+});

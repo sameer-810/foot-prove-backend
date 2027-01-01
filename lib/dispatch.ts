@@ -9,3 +9,7 @@ try{
 }catch{console.warn("Notification failed. Retry scheduled.",item.id)}
 }
 }
+export async function dispatchSafely(){
+ try { await dispatch(); }
+ catch { console.warn("Reminder queue unavailable. Will retry."); }
+}

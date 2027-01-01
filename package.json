@@ -23,7 +23,9 @@
     "predb:supabase": "npm run db:start",
     "prestart": "npm run db:start",
     "predev": "npm run db:start",
-    "mail:setup": "node scripts/gmail.mjs"
+    "mail:setup": "node scripts/gmail.mjs",
+    "mail:check": "node scripts/gmail.mjs --check",
+    "mail:test": "node scripts/gmail.mjs --test"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",

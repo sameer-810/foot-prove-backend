@@ -1,4 +1,5 @@
 import { platform } from "./platform.mjs";
+import { checkMailQueue } from "./mail-workflow.mjs";
 import { backup, read, restore } from "../scripts/backup.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
@@ -111,6 +112,13 @@ try {
   await db.query(readFileSync("database/director.sql", "utf8"));
   await db.query(readFileSync("database/staff-roles.sql", "utf8"));
   await db.query(readFileSync("database/staff-accounts.sql", "utf8"));
+  await db.query(readFileSync("database/direct-accounts.sql", "utf8"));
+  // Existing installations receive only these function changes; applying twice is safe.
+  await db.query(readFileSync("database/workflow-mail-upgrade.sql", "utf8"));
+  await db.query(readFileSync("database/workflow-mail-upgrade.sql", "utf8"));
+  execFileSync(process.execPath, ["--import", "tsx", "tests/checkout-integration.ts"], {
+    windowsHide: true, stdio: "inherit", env: { ...process.env, FOOTPROVE_TEST_DATABASE: url },
+  });
   await db.query("alter role fp2_server password '" + pw + "'");
   // The frontend (the website, port 4281) passes forms to the backend (port 4282)
   // and reads every screen's data from it, as on Vercel and Render.
@@ -123,7 +131,7 @@ try {
     APP_ORIGIN: origin,
     BACKEND_URL: backendURL,
     INTERNAL_KEY: internal,
-    MAIL_MODE: "test",
+    MAIL_MODE: "console", // Intentionally differs: UI must use the backend's mode.
     DATABASE_URL: "",
     NEXT_DIST_DIR: ".next-test",
   };
@@ -346,6 +354,7 @@ try {
   await click(s, "approve");
   await d.goto(path);
   await d.check("[name=confirm]");
+  assert.doesNotMatch(await d.innerText("body"), /Preview only\. No email/);
   rejectNext = true;
   await assert.rejects(click(d, "release"), /Email delivery failed/);
   assert.equal(
@@ -937,6 +946,9 @@ try {
   });
   assert.match(denied.headers().location, /error=/);
   const canceled = await invite();
+  rejectNext = true;
+  await assert.rejects(click(d, "reinvite"), /Invitation saved.*email delivery failed/);
+  await d.goto(origin + "/?view=team");
   await click(d, "reinvite");
   assert(!messages.at(-1).includes(canceled));
   await click(d, "cancel");
@@ -1030,6 +1042,60 @@ try {
         maxRedirects: 0,
       })
       .then((r) => decodeURIComponent(r.headers().location));
+  await d.goto(origin + "/?view=team&make=1");
+  const makeForm = d.locator('[role=dialog][aria-label="Create a login directly"]');
+  await makeForm.locator("[name=name]").fill("Direct Hire");
+  await makeForm.locator("[name=username]").fill("direct-hire");
+  await makeForm.locator("[type=radio][value=Reviewer]").check();
+  await makeForm.locator("[name=password]").fill("direct-hire-password");
+  await makeForm.locator("[name=repeat]").fill("direct-hire-password");
+  await click(d, "create");
+  await d.getByText("Direct Hire").waitFor();
+  assert(
+    !(
+      await signIn("/action", "direct-hire", "direct-hire-password")
+    ).includes("error="),
+  );
+  const taken = await d.request.post(origin + "/account", {
+    headers: { Origin: origin },
+    form: {
+      action: "create",
+      name: "Someone Else",
+      username: "direct-hire",
+      role: "Preparer",
+      password: "another-password",
+      repeat: "another-password",
+    },
+    maxRedirects: 0,
+  });
+  assert.match(
+    decodeURIComponent(taken.headers().location),
+    /already in use/,
+  );
+  await d.goto(origin + "/?view=team");
+  const directRow = d.locator("tr", { hasText: "Direct Hire" });
+  await directRow.locator("summary[aria-label='Change Direct Hire']").click();
+  await directRow.locator("summary", { hasText: "Set new password" }).click();
+  await directRow.locator("[name=password]").fill("replaced-password");
+  await directRow.locator("[name=repeat]").fill("replaced-password");
+  await Promise.all([
+    d.waitForNavigation(),
+    directRow.locator("button[value=setpass]").click(),
+  ]);
+  if (d.url().includes("error=")) throw Error(decodeURIComponent(d.url()));
+  assert(
+    (
+      await signIn("/action", "direct-hire", "direct-hire-password")
+    ).includes("Check your email and password"),
+  );
+  assert(
+    !(await signIn("/action", "direct-hire", "replaced-password")).includes(
+      "error=",
+    ),
+  );
+  console.log(
+    "PASS: an owner creates a username-and-password login directly and resets its password without email",
+  );
   for (let i = 0; i < 5; i++)
     assert.match(
       await signIn("/action", "other@northbank.example", "wrong-" + i),
@@ -1055,6 +1121,7 @@ try {
     ).rows[0].k.includes("@"),
   );
   console.log("PASS: sign-in pauses after repeated failures");
+  await checkMailQueue(db, users);
   site.kill();
   server.kill();
   await once(server, "exit");

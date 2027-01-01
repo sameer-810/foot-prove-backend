@@ -1,5 +1,5 @@
 import Stripe from "stripe";
-import {pool,secret,hash} from "../../../lib/db";
+import {pool} from "../../../lib/db";
 export async function POST(req:Request){
  const key=process.env.STRIPE_SECRET_KEY, signing=process.env.STRIPE_WEBHOOK_SECRET;
  if(!key?.startsWith("sk_test_")||!signing)return new Response(null,{status:503});
@@ -22,7 +22,7 @@ export async function POST(req:Request){
  if(checkout){
  if(obj.payment_status==="paid"&&!o.paid){
  if(obj.currency!=="gbp"||obj.amount_total!==o.amount)throw Error();
- await db.query("select fp2.activate($1,'Stripe test',$2,$3)",[oid,obj.id,hash(secret())]);
+ await db.query("select fp2.activate($1,'Stripe test',$2,null)",[oid,obj.id]);
  }
  }else if(!(await db.query("select 1 from fp2.payment_events where order_id=$1 and occurred>$2 and kind not like 'checkout.%'",[oid,event.created])).rowCount){
  const until=event.type==="invoice.paid"?obj.lines?.data[0]?.period.end:obj.ended_at;

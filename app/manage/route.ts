@@ -1,5 +1,6 @@
 import { identity, pool, transaction, secret } from "../../lib/db";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { dispatchSafely } from "../../lib/dispatch";
 import { scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import sharp from "sharp";
@@ -149,6 +150,7 @@ export async function POST(req: Request) {
             ? "/?view=team&setup=1"
             : back + "&saved=1";
     });
+    if (a === "remind") after(dispatchSafely);
     return go(dest);
   } catch {
     return go(

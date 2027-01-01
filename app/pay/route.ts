@@ -12,6 +12,7 @@ import {
 import { validAddress, local } from "../../lib/mail";
 import { promisify } from "node:util";
 import { scrypt, randomUUID } from "node:crypto";
+import { checkoutReturn } from "../../lib/checkout";
 const origin = process.env.APP_ORIGIN;
 function go(path: string) {
   return NextResponse.redirect(origin + path, 303);
@@ -23,20 +24,16 @@ function stripe() {
 }
 async function finish(id: string, ref: string, provider: string) {
   const token = secret();
-  const order = (
-    await pool.query(
-      "select details from fp2.orders where id=$1 and paid is null",
-      [id],
-    )
-  ).rows[0];
-  if (!order) return go("/");
-  await pool.query("select fp2.activate($1,$2,$3,$4)", [
-    id,
-    provider,
-    ref,
-    hash(token),
-  ]);
-  const fresh = !!order.details.salt;
+  const db = await pool.connect();
+  let fresh;
+  try {
+    await db.query("begin");
+    fresh = await checkoutReturn(db, id, ref, provider, hash(token));
+    await db.query("commit");
+  } catch (e) {
+    await db.query("rollback");
+    throw e;
+  } finally { db.release(); }
   const res = go(fresh ? "/?view=setup" : "/?view=billing");
   if (fresh) res.cookies.set("fp2", token, { ...secure, maxAge: 28800 });
   res.cookies.delete("checkout");
