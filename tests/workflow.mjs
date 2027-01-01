@@ -116,6 +116,8 @@ try {
   // Existing installations receive only these function changes; applying twice is safe.
   await db.query(readFileSync("database/workflow-mail-upgrade.sql", "utf8"));
   await db.query(readFileSync("database/workflow-mail-upgrade.sql", "utf8"));
+  await db.query(readFileSync("database/launch-upgrade.sql", "utf8"));
+  await db.query(readFileSync("database/launch-upgrade.sql", "utf8"));
   execFileSync(process.execPath, ["--import", "tsx", "tests/checkout-integration.ts"], {
     windowsHide: true, stdio: "inherit", env: { ...process.env, FOOTPROVE_TEST_DATABASE: url },
   });

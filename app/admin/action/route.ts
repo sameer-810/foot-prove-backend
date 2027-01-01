@@ -43,7 +43,7 @@ export async function POST(req: Request) {
     ? "billing"
     : ["draft", "publish", "rate"].includes(a)
       ? "factors"
-      : ["change", "request", "end", "role", "invite", "uninvite", "reset"].includes(a)
+      : ["change", "request", "end", "role", "invite", "uninvite", "reset", "close"].includes(a)
         ? "customer"
         : ["staffAdd", "staffCancel", "staffRemove"].includes(a)
           ? "staff"
@@ -338,6 +338,13 @@ export async function POST(req: Request) {
         );
         if (!r.rowCount) fail("Access is already closed.");
         await audit("Closed support request", cid);
+      } else if (a === "close") {
+        if (!v("confirm"))
+          fail("Confirm that every login should lose access now.");
+        await db.query("select fp2.staff_close_customer($1,$2)", [
+          who.token,
+          cid,
+        ]);
       } else if (a === "invoice") {
         if (!v("due") || v("due") < new Date().toISOString().slice(0, 10))
           fail("Choose a due date today or later.");

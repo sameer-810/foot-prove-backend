@@ -30,6 +30,12 @@ export async function checkMailQueue(db, users) {
     await db.query("update fp2.profiles set settings='{}' where member=$1",[users.priya]);
     assert.equal((await db.query("select * from fp2.schedule_mail() where job=$1",[id])).rowCount,0,"Opt-out suppresses pending mail");
     await db.query("update fp2.profiles set settings='{\"due\":true}' where member=$1",[users.priya]);
+    // A suspension is blocked while the member holds active work or is the company's
+    // last Preparer, so give the job a spare Preparer first, as the real app would.
+    const spare = randomUUID();
+    await db.query("insert into fp2.members values($1,$2,$3,$4)", [spare, company, "Spare Preparer", "Preparer"]);
+    await db.query("select set_config('fp.actor',$1,true),set_config('fp.action','assign',true)", [users.dave]);
+    await db.query("update fp2.jobs set data=jsonb_set(data,'{assignee}',to_jsonb($2::text)),version=version+1 where id=$1", [id, spare]);
     await db.query("update fp2.members set suspended=true where id=$1",[users.priya]);
     assert.equal((await db.query("select * from fp2.schedule_mail() where job=$1",[id])).rowCount,0,"Suspended users receive no mail");
     console.log("PASS: UK Monday summaries, recipient preferences, queue claims, retries and suspension");
