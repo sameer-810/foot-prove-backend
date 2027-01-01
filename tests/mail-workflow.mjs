@@ -38,6 +38,20 @@ export async function checkMailQueue(db, users) {
     await db.query("update fp2.jobs set data=jsonb_set(data,'{assignee}',to_jsonb($2::text)),version=version+1 where id=$1", [id, spare]);
     await db.query("update fp2.members set suspended=true where id=$1",[users.priya]);
     assert.equal((await db.query("select * from fp2.schedule_mail() where job=$1",[id])).rowCount,0,"Suspended users receive no mail");
+
+    // A submission notice must reach only the assigned reviewer, never every
+    // member the broad stage-change insert notified.
+    const review = randomUUID();
+    await db.query(
+      "insert into fp2.jobs(id,company,stage,data) values($1,$2,'Review',jsonb_build_object('buyer','Review test','assignee',$3::text,'reviewer',$4::text))",
+      [review, company, spare, users.sam],
+    );
+    await db.query("select fp2.notice($1,'Review test · Review','stage-1','all')", [review]);
+    const toReview = (await db.query("select * from fp2.schedule_mail() where job=$1", [review])).rows;
+    assert.equal(toReview.length, 1, "Only one recipient is notified of a submission");
+    assert.equal(toReview[0].email, "sam@northbank.example", "The assigned reviewer is notified, not the preparer or owner");
+    assert.equal((await db.query("select * from fp2.schedule_mail() where job=$1", [review])).rowCount, 0, "Claimed mail must not be sent concurrently");
+    console.log("PASS: a submission notice reaches only the assigned reviewer");
     console.log("PASS: UK Monday summaries, recipient preferences, queue claims, retries and suspension");
   } finally { await db.query("rollback"); }
 }
