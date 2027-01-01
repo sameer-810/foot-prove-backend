@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 // How the payment page can take money: Stripe once its key is set, a pretend
 // payment on this computer only, otherwise closed.
 export function payments(key: string | undefined, local: boolean) {
-  if (key?.startsWith("sk_test_")) return "stripe";
+  if (key?.startsWith("sk_test_") || key?.startsWith("sk_live_")) return "stripe";
   return !key && local ? "simulation" : "closed";
 }
 

@@ -41,7 +41,7 @@ See [the Phase 2 and 3 test walkthrough](PHASE-2-3.md) for the signup, company m
 4. From the login page choose **Forgot your password?**. Use the new test member’s email. Open the most recent private link within 30 minutes and enter the new password twice. Earlier sessions should require login. Avoid resetting seeded passwords unless you intend to change them. The initial accounts file does not update.
 5. Run `npm.cmd run test:e2e` for isolated browser tests. No external mail is sent by this test.
 
-Checkout uses a local simulation until STRIPE_SECRET_KEY is set to a Stripe test key. No card details are collected locally.
+Checkout uses a local simulation until STRIPE_SECRET_KEY is set to a Stripe test or live key. No card details are collected locally.
 
 ## Local Windows setup
 

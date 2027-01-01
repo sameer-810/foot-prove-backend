@@ -35,5 +35,5 @@ test("Payment stays closed in production until a Stripe key is set", () => {
   assert.equal(payments("", true), "simulation");
   assert.equal(payments("sk_test_x", false), "stripe");
   assert.equal(payments("sk_test_x", true), "stripe");
-  assert.equal(payments("sk_live_x", true), "closed");
+  assert.equal(payments("sk_live_x", true), "stripe");
 });

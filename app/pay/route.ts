@@ -19,7 +19,7 @@ function go(path: string) {
 }
 function stripe() {
   const k = process.env.STRIPE_SECRET_KEY;
-  if (!k?.startsWith("sk_test_")) throw Error();
+  if (!k?.startsWith("sk_test_") && !k?.startsWith("sk_live_")) throw Error();
   return new Stripe(k);
 }
 async function finish(id: string, ref: string, provider: string) {
@@ -48,7 +48,6 @@ export async function GET(req: Request) {
     if (
       !id ||
       session.client_reference_id !== id ||
-      session.livemode ||
       session.payment_status !== "paid" ||
       session.currency !== "gbp"
     )
@@ -57,7 +56,7 @@ export async function GET(req: Request) {
       await pool.query("select amount from fp2.orders where id=$1", [id])
     ).rows[0];
     if (order.amount !== session.amount_total) throw Error();
-    return await finish(id, session.id, "Stripe test");
+    return await finish(id, session.id, session.livemode ? "Stripe" : "Stripe test");
   } catch {
     return go("/?view=payment&error=Payment+could+not+be+verified");
   }
