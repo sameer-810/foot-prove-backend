@@ -121,6 +121,9 @@ try {
   execFileSync(process.execPath, ["--import", "tsx", "tests/checkout-integration.ts"], {
     windowsHide: true, stdio: "inherit", env: { ...process.env, FOOTPROVE_TEST_DATABASE: url },
   });
+  execFileSync(process.execPath, ["--import", "tsx", "tests/billing-integration.ts"], {
+    windowsHide: true, stdio: "inherit", env: { ...process.env, FOOTPROVE_TEST_DATABASE: url },
+  });
   await db.query("alter role fp2_server password '" + pw + "'");
   // The frontend (the website, port 4281) passes forms to the backend (port 4282)
   // and reads every screen's data from it, as on Vercel and Render.
