@@ -3,6 +3,7 @@
 // Every view works out who is asking from their sign-in cookie, exactly as
 // the screens did before the split, so nobody sees more than before.
 import { cookies } from "next/headers";
+import { payments } from "./checkout";
 import { identity, transaction, pool, versions } from "./db";
 import { staff, ops } from "./platform";
 import { impacts } from "./impact";
@@ -279,9 +280,11 @@ async function checkout() {
       [(await cookies()).get("checkout")?.value],
     )
   ).rows[0];
+  const open = payments(process.env.STRIPE_SECRET_KEY, local());
   return {
     order: order || null,
-    simulate: local() && !process.env.STRIPE_SECRET_KEY,
+    simulate: open === "simulation",
+    ready: open === "stripe",
   };
 }
 

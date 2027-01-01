@@ -1,5 +1,12 @@
 import type { PoolClient } from "pg";
 
+// How the payment page can take money: Stripe once its key is set, a pretend
+// payment on this computer only, otherwise closed.
+export function payments(key: string | undefined, local: boolean) {
+  if (key?.startsWith("sk_test_")) return "stripe";
+  return !key && local ? "simulation" : "closed";
+}
+
 // Caller has verified the paid provider session and the browser checkout cookie.
 // The lock serialises this return against the webhook's activation transaction.
 export async function checkoutReturn(db: Pick<PoolClient, "query">, id: string, ref: string, provider: string, sessionHash: string) {

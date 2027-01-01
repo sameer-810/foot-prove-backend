@@ -12,7 +12,7 @@ import {
 import { validAddress, local } from "../../lib/mail";
 import { promisify } from "node:util";
 import { scrypt, randomUUID } from "node:crypto";
-import { checkoutReturn } from "../../lib/checkout";
+import { checkoutReturn, payments } from "../../lib/checkout";
 const origin = process.env.APP_ORIGIN;
 function go(path: string) {
   return NextResponse.redirect(origin + path, 303);
@@ -80,7 +80,9 @@ export async function POST(req: Request) {
       if (!id || !order) throw Error();
       if (!order.details.salt && order.details.owner !== (await identity()))
         throw Error();
-      if (!process.env.STRIPE_SECRET_KEY && local() && v("simulate") === "yes")
+      const open = payments(process.env.STRIPE_SECRET_KEY, local());
+      if (open === "closed") return go("/?view=payment");
+      if (open === "simulation" && v("simulate") === "yes")
         return await finish(id, "simulation-" + id, "Local simulation");
       const yearly = order.plan === "subscription";
       const result = await stripe().checkout.sessions.create(
@@ -166,7 +168,7 @@ export async function POST(req: Request) {
   } catch {
     return go(
       action === "pay"
-        ? "/?view=payment&error=Checkout+unavailable.+Check+your+test+settings."
+        ? "/?view=payment&error=Payment+could+not+be+started.+Nothing+was+charged.+Please+try+again."
         : "/?view=signup&error=Check+your+details+or+use+another+email.",
     );
   }

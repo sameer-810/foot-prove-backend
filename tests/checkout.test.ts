@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { PoolClient } from "pg";
-import { checkoutReturn } from "../lib/checkout";
+import { checkoutReturn, payments } from "../lib/checkout";
 
 function database(order: unknown) {
   const queries: string[] = [];
@@ -29,4 +29,11 @@ test("Paid upgrades never issue a new login session", async () => {
   assert.equal(await checkoutReturn(db,"order","session","Stripe test","hash"),false);
   assert.equal(queries.length,1);
   await assert.rejects(checkoutReturn(database(null).db,"missing","session","Stripe test","hash"),/Invalid checkout/);
+});
+test("Payment stays closed in production until a Stripe key is set", () => {
+  assert.equal(payments(undefined, false), "closed");
+  assert.equal(payments("", true), "simulation");
+  assert.equal(payments("sk_test_x", false), "stripe");
+  assert.equal(payments("sk_test_x", true), "stripe");
+  assert.equal(payments("sk_live_x", true), "closed");
 });
